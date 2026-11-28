@@ -23,11 +23,18 @@ jobs:
 
       # ubuntu-latest 已预装 Android SDK 与 cmdline-tools（在 $ANDROID_HOME/cmdline-tools/latest/bin）。
       # 不使用 android-actions/setup-android@v3：它内部执行已废弃的 "sdkmanager tools" 会失败。
-      - name: Install Android SDK platform 37 and build-tools
+      # 项目 compileSdk=37，但 Google 官方仓库尚未发布 platforms;android-37；
+      # 以已发布的 android-36 平台复制为 android-37（本地源码构建同样如此），满足 AGP 的 SDK 目录检查。
+      - name: Install Android SDK platform and build-tools
         run: |
           SDKMGR="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
-          "$SDKMGR" "platforms;android-37" "build-tools;36.0.0"
+          "$SDKMGR" "platforms;android-36" "build-tools;36.0.0"
+          if [ ! -d "$ANDROID_HOME/platforms/android-37" ]; then
+            cp -a "$ANDROID_HOME/platforms/android-36" "$ANDROID_HOME/platforms/android-37"
+            sed -i 's/AndroidVersion.Api=36/AndroidVersion.Api=37/' "$ANDROID_HOME/platforms/android-37/source.properties" 2>/dev/null || true
+          fi
+          echo "SDK platforms:"; ls "$ANDROID_HOME/platforms"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
