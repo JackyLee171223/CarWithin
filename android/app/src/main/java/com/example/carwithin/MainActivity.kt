@@ -631,31 +631,38 @@ private val Indigo = UiColor(0xFF5759D4)
 private val Orange = UiColor(0xFFAC5314)
 private val Red = UiColor(0xFFBE3854)
 
-/** Car+ 画面边距设置：四个滑块 + 圆屏实时预览，所见即所得。 */
+/** Car+ 画面边距设置：四个滑块 + 投屏窗口实时预览，所见即所得。 */
 @Composable
 private fun Margins(service: ProjectionService, state: ProjectionState) {
     val ml = state.marginLeft; val mt = state.marginTop
     val mr = state.marginRight; val mb = state.marginBottom
-    // 示意输出画布（春风 3.5 寸圆屏协商分辨率附近），边距按此比例换算到预览。
-    val canvasW = 720f; val canvasH = 720f
-    Group("圆屏预览") {
+    // 春风 3.5 寸仪表：圆屏里真正显示投屏内容的是中央一块矩形窗口，
+    // 四周是仪表原生 UI（挡位/速度条/CFMOTO logo）。画布用协商分辨率附近值，边距按比例换算。
+    val canvasW = 544f; val canvasH = 512f
+    Group("投屏窗口预览") {
         Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
             Canvas(modifier = Modifier.fillMaxWidth().aspectRatio(1f)) {
                 val side = minOf(size.width, size.height)
                 val cx = size.width / 2f; val cy = size.height / 2f; val r = side * 0.47f
-                // 圆屏黑底
+                // 圆屏表盘底色
                 drawCircle(color = UiColor(0xFF101418), radius = r, center = Offset(cx, cy))
-                // Car+ 画面：默认铺满整个圆（画面边界与圆边重合），四边边距再从圆边往内缩。
-                // 画面按外切正方形（边长 2r，对应画布 720）绘制，裁剪到圆内，圆内无黑边。
-                val base = r * 2f
-                val sx = base / canvasW; val sy = base / canvasH
-                val left = cx - r + ml * sx
-                val top = cy - r + mt * sy
-                val right = cx + r - mr * sx
-                val bottom = cy + r - mb * sy
-                val circle = Path().apply { addOval(Rect(cx - r, cy - r, cx + r, cy + r)) }
-                clipPath(circle) {
+                // 中央矩形投屏窗口（近 4:3，略小于内切正方形，给原生 UI 留边）。
+                val winW = r * 1.40f
+                val winH = winW * canvasH / canvasW
+                val wL = cx - winW / 2f; val wT = cy - winH / 2f
+                val wR = cx + winW / 2f; val wB = cy + winH / 2f
+                drawRect(color = UiColor(0xFF05070A), topLeft = Offset(wL, wT), size = Size(winW, winH))
+                // Car+ 画面在窗口内按四边边距内缩，等比裁切填满（无黑边、不变形）。
+                val sx = winW / canvasW; val sy = winH / canvasH
+                val left = (wL + ml * sx).coerceAtMost(wR - 1f)
+                val top = (wT + mt * sy).coerceAtMost(wB - 1f)
+                val right = (wR - mr * sx).coerceAtLeast(left + 1f)
+                val bottom = (wB - mb * sy).coerceAtLeast(top + 1f)
+                val window = Path().apply { addRect(Rect(wL, wT, wR, wB)) }
+                clipPath(window) {
                     if (right > left && bottom > top) {
+                        // 画面直接填满四边内缩后的矩形——形状随边距变化：
+                        // 上下边距调大 → 扁宽；左右边距调大 → 竖高。与投送画面一致。
                         drawRect(
                             brush = androidx.compose.ui.graphics.Brush.linearGradient(
                                 listOf(UiColor(0xFF1575D4), UiColor(0xFF6D3FD4), UiColor(0xFFD4457A)),
@@ -665,8 +672,11 @@ private fun Margins(service: ProjectionService, state: ProjectionState) {
                         )
                     }
                 }
-                // 圆屏外框
-                drawCircle(color = UiColor(0xFF39424E), radius = r, center = Offset(cx, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4f))
+                // 投屏窗口边框 + 圆屏外框
+                drawRect(color = UiColor(0xFF768595), topLeft = Offset(wL, wT), size = Size(winW, winH),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5f))
+                drawCircle(color = UiColor(0xFF39424E), radius = r, center = Offset(cx, cy),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4f))
                 // 中心十字，方便对齐
                 drawLine(UiColor(0x66FFFFFF), Offset(cx - 12f, cy), Offset(cx + 12f, cy), strokeWidth = 1.5f)
                 drawLine(UiColor(0x66FFFFFF), Offset(cx, cy - 12f), Offset(cx, cy + 12f), strokeWidth = 1.5f)

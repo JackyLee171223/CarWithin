@@ -72,14 +72,19 @@ class ProjectionService : Service() {
         super.onCreate()
 
         val savedModel = InstrumentModel.entries.find { it.name == settings.getString("model", null) }
+        val savedMargins = intArrayOf(
+            settings.getInt("margin_l", 0), settings.getInt("margin_t", 0),
+            settings.getInt("margin_r", 0), settings.getInt("margin_b", 0))
         mutableState.update {
             it.copy(fps = settings.getInt("fps", 20).takeIf { fps -> fps in listOf(20, 25, 30) } ?: 20,
                 model = savedModel ?: it.model,
-                marginLeft = settings.getInt("margin_l", 0),
-                marginTop = settings.getInt("margin_t", 0),
-                marginRight = settings.getInt("margin_r", 0),
-                marginBottom = settings.getInt("margin_b", 0))
+                marginLeft = savedMargins[0],
+                marginTop = savedMargins[1],
+                marginRight = savedMargins[2],
+                marginBottom = savedMargins[3])
         }
+        // 边距必须同时写入预览渲染器，否则投送画面里的 margin 恒为 0（旧版 bug）。
+        preview.setMargins(savedMargins[0], savedMargins[1], savedMargins[2], savedMargins[3])
         p2p = P2pController(this, object : P2pController.Listener {
             override fun log(message: String) = record(message)
             override fun peers(peers: List<WifiP2pDevice>) = mutableState.update { it.copy(peers = peers) }
@@ -147,7 +152,8 @@ class ProjectionService : Service() {
         mutableState.update { it.copy(marginLeft = left, marginTop = top, marginRight = right, marginBottom = bottom) }
         settings.edit().putInt("margin_l", left).putInt("margin_t", top)
             .putInt("margin_r", right).putInt("margin_b", bottom).apply()
-        preview.invalidateMargins()
+        // 把边距真正写入预览渲染器，投送画面才会按四边内缩（旧版只做了 invalidate，值没生效）。
+        preview.setMargins(left, top, right, bottom)
     }
 
     internal fun startCarLife(withInstrument: Boolean = false, canReconnect: Boolean = false) {

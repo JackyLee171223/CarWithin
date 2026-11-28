@@ -73,8 +73,9 @@ internal class VideoPreview {
                 val mr = marginR.toFloat(); val mb = marginB.toFloat()
                 canvas.drawColor(Color.BLACK)
                 if (profile.transport() == StreamProfile.Transport.CFMOTO_TCP) {
-                    // 春风圆屏：画面默认铺满整个内切圆，四边与圆边重合。
-                    // 边距从画布四边往内缩，Car+ 画面始终等比居中裁切填满目标区域（不留黑边、不变形）。
+                    // 春风圆屏：仪表在圆屏中央的矩形窗口显示投屏内容，四周是原生 UI。
+                    // 画布整幅送给仪表；四边边距从画布边缘往内缩，Car+ 画面等比居中裁切
+                    // 填满内缩后的矩形（不留黑边、不变形），画布其余部分填黑以避开原生 UI。
                     val w = canvas.width.toFloat()
                     val h = canvas.height.toFloat()
                     val dstL = ml
