@@ -12,4 +12,9 @@ public final class DeviceCatalog {
     public static boolean tailingCandidate(String name) {
         return name!=null && name.matches("TL-DASH-[A-Fa-f0-9]{6}");
     }
+    /** 春风 CFMOTO 仪表：P2P 名形如 DIRECT-go-CFMOTO-XXXXXX 或直接 CFMOTO-XXXXXX。 */
+    public static boolean cfmotoCandidate(String name) {
+        return name!=null && (name.matches("(DIRECT-[^-]+-)?CFMOTO-[A-Za-z0-9]{4,8}")
+                || name.toUpperCase(java.util.Locale.ROOT).contains("CFMOTO"));
+    }
 }

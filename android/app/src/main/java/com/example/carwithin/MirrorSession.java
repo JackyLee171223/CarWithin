@@ -62,7 +62,8 @@ public final class MirrorSession {
         if(profile.transport()==StreamProfile.Transport.TAILING_TCP && route!=null){runTailing();return;}
         if(profile.codec()==StreamProfile.Codec.JPEG){runJpeg();return;}
         boolean zeeho=profile.transport()==StreamProfile.Transport.ZEEHO_TCP && route!=null;
-        TailingConnection pxc=zeeho?new TailingConnection(context,route,profile,listener):null;
+        boolean cfmoto=profile.transport()==StreamProfile.Transport.CFMOTO_TCP && route!=null;
+        TailingConnection pxc=(zeeho||cfmoto)?new TailingConnection(context,route,profile,listener):null;
         tailing=pxc;
         MediaCodec codec=null;GpuEncoderSurface gpu=null;Bitmap bitmap=null;FileOutputStream saved=null;
         long[] packets={0},bytes={0};int frames=0,replies=0,counter=0;long lastReply=0;
@@ -76,10 +77,15 @@ public final class MirrorSession {
                     (route.network()==null?"（P2P 本地地址绑定）":"（P2P Network 绑定）"));
             }
             if(capture!=null)saved=new FileOutputStream(capture);
-            int width=profile.width(),height=profile.height();
+            // 春风仪表在握手中动态上报编码尺寸，必须用协商值初始化编码器（否则画面拉伸/黑屏）。
+            int width=cfmoto&&pxc.negotiatedWidth()>0?pxc.negotiatedWidth():profile.width();
+            int height=cfmoto&&pxc.negotiatedHeight()>0?pxc.negotiatedHeight():profile.height();
+            int encodeFps=cfmoto&&pxc.negotiatedFps()>0?pxc.negotiatedFps():profile.fps();
+            listener.log("春风协商编码尺寸 "+width+"×"+height+"@"+encodeFps+"fps");
             MediaFormat format=MediaFormat.createVideoFormat("video/avc",width,height);
             format.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-            format.setInteger(MediaFormat.KEY_BIT_RATE,profile.bitrate());format.setInteger(MediaFormat.KEY_FRAME_RATE,profile.fps());
+            int encodeBitrate=cfmoto?(int)(2500000L*encodeFps/25):profile.bitrate();
+            format.setInteger(MediaFormat.KEY_BIT_RATE,encodeBitrate);format.setInteger(MediaFormat.KEY_FRAME_RATE,encodeFps);
             format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);
             format.setInteger(MediaFormat.KEY_PRIORITY,0);
             format.setInteger(MediaFormat.KEY_LATENCY,1); // Encoder hint; actual support is device dependent.

@@ -19,6 +19,11 @@ import com.example.carwithin.vendor.media.H264Decoder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 internal data class ProjectionState(
@@ -36,6 +41,11 @@ internal data class ProjectionState(
     val fps: Int = 20,
     val model: InstrumentModel = InstrumentModel.NINEBOT_FIVE,
     val logs: List<String> = emptyList(),
+    // Car+ 画面四边边距（输出坐标像素），用于春风圆屏等需要往里缩画面的场景。
+    val marginLeft: Int = 0,
+    val marginTop: Int = 0,
+    val marginRight: Int = 0,
+    val marginBottom: Int = 0,
 )
 
 class ProjectionService : Service() {
@@ -64,7 +74,11 @@ class ProjectionService : Service() {
         val savedModel = InstrumentModel.entries.find { it.name == settings.getString("model", null) }
         mutableState.update {
             it.copy(fps = settings.getInt("fps", 20).takeIf { fps -> fps in listOf(20, 25, 30) } ?: 20,
-                model = savedModel ?: it.model)
+                model = savedModel ?: it.model,
+                marginLeft = settings.getInt("margin_l", 0),
+                marginTop = settings.getInt("margin_t", 0),
+                marginRight = settings.getInt("margin_r", 0),
+                marginBottom = settings.getInt("margin_b", 0))
         }
         p2p = P2pController(this, object : P2pController.Listener {
             override fun log(message: String) = record(message)
@@ -124,6 +138,16 @@ class ProjectionService : Service() {
         if (source != null || output != null || fps !in listOf(20, 25, 30)) return
         mutableState.update { it.copy(fps = fps) }
         settings.edit().putInt("fps", fps).apply()
+    }
+
+    /** 设置 Car+ 画面四边边距（0–400 像素）。即使正在投屏也可实时调整。 */
+    internal fun setMargins(l: Int, t: Int, r: Int, b: Int) {
+        val clamp = { v: Int -> v.coerceIn(0, 400) }
+        val left = clamp(l); val top = clamp(t); val right = clamp(r); val bottom = clamp(b)
+        mutableState.update { it.copy(marginLeft = left, marginTop = top, marginRight = right, marginBottom = bottom) }
+        settings.edit().putInt("margin_l", left).putInt("margin_t", top)
+            .putInt("margin_r", right).putInt("margin_b", bottom).apply()
+        preview.invalidateMargins()
     }
 
     internal fun startCarLife(withInstrument: Boolean = false, canReconnect: Boolean = false) {
@@ -269,10 +293,59 @@ class ProjectionService : Service() {
         return session.link.touch(action, (x * width).toInt(), (y * height).toInt())
     }
 
+    // 一键复制日志用的完整环形缓冲（带时间戳），与 UI 展示的 30 条分开。
+    private val logBook = ArrayDeque<String>()
+    private val logBookLock = Any()
+    private var logCatCleared = false
+
+    /** 清空日志：复现问题前先点一次，复制出来的就是本次干净的日志，不会被历史记录撑爆。 */
+    internal fun clearLogs() {
+        synchronized(logBookLock) { logBook.clear() }
+        mutableState.update { it.copy(logs = emptyList()) }
+        logCatCleared = true
+    }
+
     internal fun record(message: String) {
         if (message.isBlank()) return
         android.util.Log.i("CarWithin", message)
+        val stamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()).format(Date())
+        synchronized(logBookLock) {
+            logBook.addLast("[$stamp] $message")
+            while (logBook.size > 600) logBook.removeFirst()
+        }
         mutableState.update { it.copy(logs = (listOf(message) + it.logs).take(30)) }
+    }
+
+    /** 收集完整诊断日志文本（供一键复制）：设备/版本/状态 + 会话日志 + logcat 崩溃栈补充。 */
+    internal fun collectLogs(): String {
+        val sb = StringBuilder()
+        val now = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+        sb.append("===== CarWithin 诊断日志 ").append(now).append(" =====\n")
+        sb.append("机型: ").append(android.os.Build.MANUFACTURER).append(' ').append(android.os.Build.MODEL).append('\n')
+        sb.append("系统: Android ").append(android.os.Build.VERSION.RELEASE)
+            .append(" (API ").append(android.os.Build.VERSION.SDK_INT).append(")\n")
+        sb.append("应用: ").append(packageName).append(" v").append(BuildConfig.VERSION_NAME).append('\n')
+        val s = state.value
+        sb.append("输出: ").append(s.model.title).append("  连接: ").append(s.connection).append('\n')
+        sb.append("会话: ").append(s.output).append("  CarLife: ").append(s.source).append('\n')
+        sb.append("画面: ").append(s.width).append('x').append(s.height).append('\n')
+        sb.append("边距 L/T/R/B: ").append(s.marginLeft).append('/').append(s.marginTop)
+            .append('/').append(s.marginRight).append('/').append(s.marginBottom).append("\n\n")
+        sb.append("----- 会话日志（含时间戳）-----\n")
+        synchronized(logBookLock) { logBook.forEach { sb.append(it).append('\n') } }
+        // 尽力补充 logcat：性能日志与崩溃栈（无权限时忽略，不影响内存日志）。
+        // 用户点过"清空日志"后不再追加历史 logcat，避免复制内容过长；只保留本次会话日志。
+        val extra = if (logCatCleared) "" else try {
+            val p = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-v", "threadtime"))
+            val text = p.inputStream.bufferedReader().use { it.readText() }
+            p.destroy()
+            text.lineSequence().filter {
+                it.contains("CarWithin") || it.contains("carwithin") ||
+                it.contains("FATAL EXCEPTION") || it.contains("AndroidRuntime") || it.contains("DEBUG")
+            }.toList().takeLast(120).joinToString("\n")
+        } catch (t: Throwable) { "" }
+        if (extra.isNotBlank()) sb.append("\n----- logcat 补充（性能/崩溃）-----\n").append(extra).append('\n')
+        return sb.toString()
     }
 
     private fun keepRunning() {

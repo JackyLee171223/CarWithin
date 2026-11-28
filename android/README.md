@@ -4,6 +4,8 @@
 
 CarWithin 在同一台 Android 手机上接收系统 CarLife 画面，支持手机预览、触控回传和 Wi-Fi Direct 仪表投屏。
 
+> **本 Fork 附加功能（春风 450CLC 圆屏版）**：新增「春风450CLC 3.5寸(圆屏)」输出选项；设置页新增「Car+ 画面边距」（上/下/左/右四滑块 + 圆屏实时预览，边距 0 = 画面铺满整个圆、四边与圆边重合）；投屏页与诊断页可「一键复制日志 / 清空日志」。详情见 [仓库首页](../README.md)。
+
 ## 下载与安装
 
 从 [GitHub Releases](https://github.com/xmz28/CarWithin/releases) 下载带有 Android APK 附件的版本，在手机上打开 APK 并按系统提示安装。最低安装目标为 Android 8.0（API 26）。同机 CarLife 还需要手机自带兼容的车联组件，首版以 OPPO Car+ 为测试环境。其他手机、系统版本和 Car+ 版本需要独立验证。
@@ -25,6 +27,7 @@ CarWithin 在同一台 Android 手机上接收系统 CarLife 画面，支持手�
 | 九号 KZ110 5 寸 | 已验证 OPPO 同机 CarLife 到仪表出画 |
 | 九号 7 寸、九号 4.3 寸 | 实验模式，待对应仪表验证 |
 | 台铃 4.3 寸、极核 6.2 寸 | 已接入协议预设，待 CarWithin 真机验证 |
+| 春风 CFMOTO 450CLC 3.5 寸圆屏（本 Fork） | 已真机验证 CarLife 出画与连续推流（OnePlus PLZ110 / Android 17，仪表 CFMOTO-8C48FB） |
 
 ## 从源码构建
 

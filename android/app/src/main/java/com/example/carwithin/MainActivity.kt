@@ -87,6 +87,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Slider
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -133,7 +140,7 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
-    private enum class Page { HOME, SETTINGS, OUTPUT, ABOUT, HISTORY, DIAGNOSTICS, FULLSCREEN }
+    private enum class Page { HOME, SETTINGS, OUTPUT, ABOUT, HISTORY, DIAGNOSTICS, FULLSCREEN, MARGINS }
 
     @Composable
     private fun Interface() {
@@ -147,7 +154,7 @@ class MainActivity : ComponentActivity() {
             Page.HOME -> 0
             Page.OUTPUT -> if (outputParent == Page.SETTINGS) 2 else 1
             Page.SETTINGS, Page.FULLSCREEN -> 1
-            Page.ABOUT, Page.DIAGNOSTICS -> 2
+            Page.ABOUT, Page.DIAGNOSTICS, Page.MARGINS -> 2
             Page.HISTORY -> 3
         }
         var automatic by remember {
@@ -197,7 +204,7 @@ class MainActivity : ComponentActivity() {
         }
         fun back() {
             page = when (page) {
-                Page.ABOUT, Page.DIAGNOSTICS -> Page.SETTINGS
+                Page.ABOUT, Page.DIAGNOSTICS, Page.MARGINS -> Page.SETTINGS
                 Page.HISTORY -> Page.ABOUT
                 Page.OUTPUT -> outputParent
                 else -> Page.HOME
@@ -229,6 +236,7 @@ class MainActivity : ComponentActivity() {
                             Page.HISTORY -> "版本记录"
                             Page.DIAGNOSTICS -> "诊断与实验"
                             Page.FULLSCREEN -> "CarLife"
+                            Page.MARGINS -> "Car+ 画面边距"
                         }
                         Text(
                             title,
@@ -295,6 +303,9 @@ class MainActivity : ComponentActivity() {
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Rule()
+                                    Setting(Icons.Outlined.Settings, Indigo, "Car+ 画面边距",
+                                        "${state.marginLeft}/${state.marginTop}/${state.marginRight}/${state.marginBottom}") { page = Page.MARGINS }
                                 }
                                 Group("更新") {
                                     Setting(Icons.Outlined.Refresh, Blue, "自动检查更新", trailing = {
@@ -368,12 +379,17 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 Group("连接日志") {
+                                    if (service != null) Setting(Icons.Outlined.Share, Indigo, "一键复制日志", "复制完整日志") { copyLogs(service) }
+                                    Rule()
+                                    if (service != null) Setting(Icons.Outlined.Close, Red, "清空日志", "复现前先清空，日志更短") { clearLogs(service) }
+                                    Rule()
                                     if (state.logs.isEmpty()) Text("暂无日志", Modifier.padding(16.dp))
                                     else state.logs.forEach { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
                                         style = MaterialTheme.typography.bodySmall) }
                                 }
                             }
                             Page.FULLSCREEN -> Unit
+                            Page.MARGINS -> if (service != null) Margins(service, state)
                         }
                     }
                 }
@@ -543,6 +559,11 @@ class MainActivity : ComponentActivity() {
                 Setting(ImageVector.vectorResource(R.drawable.ic_test_grid), Orange, "动态测试图", enabled = state.connected) { service.startOutput(true) }
             }
         }
+        Group {
+            Setting(Icons.Outlined.Share, Indigo, "一键复制日志", "连接失败时发我排查") { copyLogs(service) }
+            Rule()
+            Setting(Icons.Outlined.Close, Red, "清空日志", "复现前先清空，日志更短") { clearLogs(service) }
+        }
         Text("让仪表进入投屏模式，再扫描并选择对应设备。", Modifier.padding(horizontal = 8.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
@@ -552,6 +573,25 @@ class MainActivity : ComponentActivity() {
             .onFailure { android.widget.Toast.makeText(this, "找不到可打开此链接的应用", android.widget.Toast.LENGTH_SHORT).show() }
     }
 
+    /** 一键复制日志到剪贴板：后台抓取，主线程提示，方便直接粘贴发我排查。 */
+    private fun copyLogs(service: ProjectionService) {
+        Thread {
+            val text = runCatching { service.collectLogs() }.getOrDefault("收集日志失败")
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("CarWithin 日志", text))
+            mainHandler.post {
+                android.widget.Toast.makeText(this, "日志已复制到剪贴板（${text.length} 字），可直接粘贴", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
+
+    /** 清空日志缓冲：复现问题前先清空，再复制就是本次干净的短日志。 */
+    private fun clearLogs(service: ProjectionService) {
+        service.clearLogs()
+        android.widget.Toast.makeText(this, "日志已清空，重新操作后再复制即可", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     private fun hasWifiPermission(): Boolean {
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES
@@ -590,6 +630,67 @@ private val Blue = UiColor(0xFF1575D4)
 private val Indigo = UiColor(0xFF5759D4)
 private val Orange = UiColor(0xFFAC5314)
 private val Red = UiColor(0xFFBE3854)
+
+/** Car+ 画面边距设置：四个滑块 + 圆屏实时预览，所见即所得。 */
+@Composable
+private fun Margins(service: ProjectionService, state: ProjectionState) {
+    val ml = state.marginLeft; val mt = state.marginTop
+    val mr = state.marginRight; val mb = state.marginBottom
+    // 示意输出画布（春风 3.5 寸圆屏协商分辨率附近），边距按此比例换算到预览。
+    val canvasW = 720f; val canvasH = 720f
+    Group("圆屏预览") {
+        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+            Canvas(modifier = Modifier.fillMaxWidth().aspectRatio(1f)) {
+                val side = minOf(size.width, size.height)
+                val cx = size.width / 2f; val cy = size.height / 2f; val r = side * 0.47f
+                // 圆屏黑底
+                drawCircle(color = UiColor(0xFF101418), radius = r, center = Offset(cx, cy))
+                // Car+ 画面：默认铺满整个圆（画面边界与圆边重合），四边边距再从圆边往内缩。
+                // 画面按外切正方形（边长 2r，对应画布 720）绘制，裁剪到圆内，圆内无黑边。
+                val base = r * 2f
+                val sx = base / canvasW; val sy = base / canvasH
+                val left = cx - r + ml * sx
+                val top = cy - r + mt * sy
+                val right = cx + r - mr * sx
+                val bottom = cy + r - mb * sy
+                val circle = Path().apply { addOval(Rect(cx - r, cy - r, cx + r, cy + r)) }
+                clipPath(circle) {
+                    if (right > left && bottom > top) {
+                        drawRect(
+                            brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                                listOf(UiColor(0xFF1575D4), UiColor(0xFF6D3FD4), UiColor(0xFFD4457A)),
+                                start = Offset(left, top), end = Offset(right, bottom),
+                            ),
+                            topLeft = Offset(left, top), size = Size(right - left, bottom - top),
+                        )
+                    }
+                }
+                // 圆屏外框
+                drawCircle(color = UiColor(0xFF39424E), radius = r, center = Offset(cx, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4f))
+                // 中心十字，方便对齐
+                drawLine(UiColor(0x66FFFFFF), Offset(cx - 12f, cy), Offset(cx + 12f, cy), strokeWidth = 1.5f)
+                drawLine(UiColor(0x66FFFFFF), Offset(cx, cy - 12f), Offset(cx, cy + 12f), strokeWidth = 1.5f)
+            }
+        }
+    }
+    Group("四边边距（像素）") {
+        fun apply(l: Int = ml, t: Int = mt, r: Int = mr, b: Int = mb) = service.setMargins(l, t, r, b)
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("左 $ml", style = MaterialTheme.typography.bodySmall)
+            Slider(value = ml.toFloat(), onValueChange = { apply(l = it.toInt()) }, valueRange = 0f..240f)
+            Text("上 $mt", style = MaterialTheme.typography.bodySmall)
+            Slider(value = mt.toFloat(), onValueChange = { apply(t = it.toInt()) }, valueRange = 0f..240f)
+            Text("右 $mr", style = MaterialTheme.typography.bodySmall)
+            Slider(value = mr.toFloat(), onValueChange = { apply(r = it.toInt()) }, valueRange = 0f..240f)
+            Text("下 $mb", style = MaterialTheme.typography.bodySmall)
+            Slider(value = mb.toFloat(), onValueChange = { apply(b = it.toInt()) }, valueRange = 0f..240f)
+            TextButton(onClick = { apply(0, 0, 0, 0) }) { Text("重置为 0") }
+        }
+    }
+    Text("边距作用于投送画面与本机预览；投屏中也可实时调整。",
+        Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
 
 @Composable
 private fun Group(title: String? = null, content: @Composable ColumnScope.() -> Unit) {

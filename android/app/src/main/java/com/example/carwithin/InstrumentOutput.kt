@@ -12,12 +12,14 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
     NINEBOT_SEVEN("九号 7 寸（实验）", StreamProfile.sevenInch()),
     TAILING("台铃 4.3 寸", StreamProfile.tailing43()),
     ZEEHO("极核 6.2 寸", StreamProfile.zeeho62()),
-    NINEBOT_JPEG("九号 4.3 寸（实验）", StreamProfile.jpeg43());
+    NINEBOT_JPEG("九号 4.3 寸（实验）", StreamProfile.jpeg43()),
+    CFMOTO_CLC("春风450CLC 3.5寸(圆屏)", StreamProfile.cfmoto35());
 
     fun matches(name: String?) = when (this) {
         NINEBOT_SEVEN -> name?.matches(Regex("DIRECT-[A-Za-z0-9]{8}")) == true
         TAILING -> DeviceCatalog.tailingCandidate(name)
         ZEEHO -> DeviceCatalog.zeehoCandidate(name)
+        CFMOTO_CLC -> DeviceCatalog.cfmotoCandidate(name)
         else -> DeviceCatalog.ninebotCandidate(name)
     }
 }
@@ -27,6 +29,15 @@ internal class VideoPreview {
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var bitmap: Bitmap? = null
     private var serial = 0L
+    // Car+ 画面四边边距（输出坐标像素）。改动时递增 serial 触发重绘。
+    @Volatile private var marginL = 0; @Volatile private var marginT = 0
+    @Volatile private var marginR = 0; @Volatile private var marginB = 0
+
+    @Synchronized
+    fun setMargins(l: Int, t: Int, r: Int, b: Int) {
+        marginL = l; marginT = t; marginR = r; marginB = b; serial++
+    }
+    fun invalidateMargins() { synchronized(this) { serial++ } }
 
     @Synchronized
     fun update(frame: Bitmap) {
@@ -53,14 +64,54 @@ internal class VideoPreview {
         private var fresh = false
         private var updates = 0L
         private val area = RectF()
+        private val src = android.graphics.Rect()
 
         override fun draw(canvas: Canvas, paint: Paint, frame: Int): Boolean = synchronized(this@VideoPreview) {
             val picture = bitmap ?: return@synchronized false
             if (drawn != serial) {
-                val bounds = profile.rect(picture.width, picture.height)
-                area.set(bounds[0], bounds[1], bounds[2], bounds[3])
+                val ml = marginL.toFloat(); val mt = marginT.toFloat()
+                val mr = marginR.toFloat(); val mb = marginB.toFloat()
                 canvas.drawColor(Color.BLACK)
-                canvas.drawBitmap(picture, null, area, this@VideoPreview.paint)
+                if (profile.transport() == StreamProfile.Transport.CFMOTO_TCP) {
+                    // 春风圆屏：画面默认铺满整个内切圆，四边与圆边重合。
+                    // 边距从画布四边往内缩，Car+ 画面始终等比居中裁切填满目标区域（不留黑边、不变形）。
+                    val w = canvas.width.toFloat()
+                    val h = canvas.height.toFloat()
+                    val dstL = ml
+                    val dstT = mt
+                    val dstR = (w - mr).coerceAtLeast(dstL + 1f)
+                    val dstB = (h - mb).coerceAtLeast(dstT + 1f)
+                    val dstW = dstR - dstL
+                    val dstH = dstB - dstT
+                    val pw = picture.width
+                    val ph = picture.height
+                    val pAspect = pw.toFloat() / ph
+                    val dAspect = dstW / dstH
+                    if (pAspect > dAspect) {
+                        // 画面更宽：居中裁切左右
+                        val sh = ph
+                        val sw = (ph * dAspect).toInt().coerceAtLeast(1)
+                        val sx = (pw - sw) / 2
+                        src.set(sx, 0, sx + sw, sh)
+                    } else {
+                        // 画面更高：居中裁切上下
+                        val sw = pw
+                        val sh = (pw / dAspect).toInt().coerceAtLeast(1)
+                        val sy = (ph - sh) / 2
+                        src.set(0, sy, sw, sy + sh)
+                    }
+                    area.set(dstL, dstT, dstR, dstB)
+                    canvas.drawBitmap(picture, src, area, this@VideoPreview.paint)
+                } else {
+                    // 其他机型保持 FIT：完整显示画面。
+                    val bounds = profile.rect(picture.width, picture.height)
+                    val left = bounds[0] + ml
+                    val top = bounds[1] + mt
+                    val right = (bounds[2] - mr).coerceAtLeast(left + 1f)
+                    val bottom = (bounds[3] - mb).coerceAtLeast(top + 1f)
+                    area.set(left, top, right, bottom)
+                    canvas.drawBitmap(picture, null, area, this@VideoPreview.paint)
+                }
                 drawn = serial
                 fresh = true
                 updates++

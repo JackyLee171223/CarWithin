@@ -25,7 +25,13 @@ final class TailingConnection implements AutoCloseable {
     private boolean videoPrefixSent;
     private volatile Socket reverseControl;
     private boolean zeeho(){return profile.transport()==StreamProfile.Transport.ZEEHO_TCP;}
-    private String brand(){return zeeho()?"极核":"台铃";}
+    private boolean cfmoto(){return profile.transport()==StreamProfile.Transport.CFMOTO_TCP;}
+    private String brand(){return cfmoto()?"春风":zeeho()?"极核":"台铃";}
+    /** 春风仪表在媒体协商中上报的实际编码尺寸（宽,高,帧率）。握手完成后由 MirrorSession 读取以配置编码器。 */
+    private volatile int negotiatedWidth,negotiatedHeight,negotiatedFps;
+    public int negotiatedWidth(){return negotiatedWidth;}
+    public int negotiatedHeight(){return negotiatedHeight;}
+    public int negotiatedFps(){return negotiatedFps;}
     private volatile boolean closed;
     private volatile Socket video;
     private volatile IOException failure;
@@ -47,11 +53,7 @@ final class TailingConnection implements AutoCloseable {
             threads.execute(()->accept(server,port));
         }
         listener.stats(brand()+" Wi-Fi 已连接 · 正在协商投屏会话");
-        try(Socket s=outbound(10930)) {
-            s.getOutputStream().write(TailingProtocol.message(0x70000010,new JSONObject().put("phoneType","Android").put("packageName",context.getPackageName()).toString()));
-            TailingProtocol.Message reply=TailingProtocol.read(s.getInputStream(),zeeho());
-            if(reply.command()!=0x70000011||!json(reply).optBoolean("status"))throw new IOException("仪表未接受投屏连接请求");
-        }
+        probe();
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
         while(!closed && failure==null && (identified.getCount()!=0||videoArrived.getCount()!=0||mediaStarted.getCount()!=0)) {
             if(System.nanoTime()>=deadline)throw new SocketTimeoutException(brand()+"会话未就绪，请退出官方投屏后重试；必要时重新连接仪表");
@@ -75,6 +77,32 @@ final class TailingConnection implements AutoCloseable {
                 throw new IOException("无法保存台铃本机身份");
         }
     }
+    /** 向仪表 10930 发探测帧。仪表刚进投屏模式或上次会话异常结束后，端口可能尚未重新监听，需多次重试。 */
+    private void probe()throws Exception {
+        IOException last=null;
+        final int attempts=8;
+        for(int attempt=1;attempt<=attempts;attempt++) {
+            try {
+                Socket s=outbound(10930);
+                try {
+                    s.getOutputStream().write(TailingProtocol.message(0x70000010,
+                        new JSONObject().put("phoneType","Android").put("packageName",context.getPackageName()).toString()));
+                    TailingProtocol.Message reply=TailingProtocol.read(s.getInputStream(),zeeho()||cfmoto());
+                    String text=new String(reply.payload(),StandardCharsets.UTF_8);
+                    listener.log(brand()+"探测#"+attempt+" ← 0x"+Integer.toHexString(reply.command())+" "+text);
+                    if(reply.command()!=0x70000011||!json(reply).optBoolean("status"))
+                        throw new IOException("仪表拒绝了投屏探测："+text);
+                    listener.log(brand()+"仪表同意投屏，等待回连 10922/10921/10920");
+                    return;
+                } finally { s.close(); }
+            } catch(IOException e) {
+                last=e;
+                listener.log(brand()+"探测仪表 "+route.remote().getHostAddress()+":10930 第 "+attempt+" 次失败："+e.getMessage());
+                if(attempt<attempts)try{Thread.sleep(1500);}catch(InterruptedException ie){Thread.currentThread().interrupt();throw new IOException("探测被中断",ie);}
+            }
+        }
+        throw new IOException(brand()+"探测仪表 "+route.remote().getHostAddress()+":10930 连续 "+attempts+" 次失败（ECONNREFUSED）。请在仪表上退出投屏页面后重新进入，确保官方App已完全退出，再重试");
+    }
     private Socket outbound(int port)throws IOException {
         Socket s=track(new Socket());if(route.network()!=null)route.network().bindSocket(s);
         s.bind(new InetSocketAddress(route.local(),0));s.connect(new InetSocketAddress(route.remote(),port),3000);s.setSoTimeout(3000);return s;
@@ -84,9 +112,17 @@ final class TailingConnection implements AutoCloseable {
             while(!closed) {
                 Socket s=track(server.accept());
                 if(!route.remote().equals(s.getInetAddress())){s.close();continue;}
-                s.setTcpNoDelay(true);s.setSoTimeout(10000);
-                if(port==10920){if(video!=null){s.close();continue;}video=s;videoArrived.countDown();}
-                else threads.execute(()->handle(s,port));
+                s.setTcpNoDelay(true);
+                listener.log(brand()+"★ 仪表回连 TCP"+port);
+                if(port==10920){s.setSoTimeout(5000);if(video!=null){s.close();continue;}video=s;videoArrived.countDown();}
+                else {
+                    // 控制/媒体通道对齐 iPhone 原版：首字节无限等待（soTimeout=0）。
+                    // 握手阶段由 start() 的 20 秒 deadline 兜底；推帧阶段的仪表存活由 10920 逐帧请求的
+                    // 5 秒超时检测。绝不能用固定超时——控制通道握手完成后仪表不再发命令，
+                    // 固定 60 秒会在 60 秒后误判 Read timed out 主动断连（真机表现为每 60 秒重连一次）。
+                    s.setSoTimeout(0);
+                    threads.execute(()->handle(s,port));
+                }
             }
         }catch(Exception e){fail(e);}
     }
@@ -95,27 +131,59 @@ final class TailingConnection implements AutoCloseable {
             if(port==10921) { auxiliary(s);return; }
             InputStream in=s.getInputStream();OutputStream out=s.getOutputStream();
             while(!closed) {
-                TailingProtocol.Message m=TailingProtocol.read(in,zeeho());int cmd=m.command();String response=null;boolean reply=true;
+                TailingProtocol.Message m=TailingProtocol.read(in,zeeho()||cfmoto());int cmd=m.command();String response=null;boolean reply=true;
                 switch(cmd) {
                     case 0x10000:case 0x20000:case 0x10740:case 0x10040:case 0x70000000:break;
                     case 0x10690:case 0x10780:case 0x103e0:
-                        if(!zeeho())throw new IOException("意外的 PXC 能力消息");
+                        if(!zeeho() && !cfmoto())throw new IOException("意外的 PXC 能力消息");
+                        if(cfmoto() && cmd==0x103e0){
+                            // 对齐 iPhone 原版 checkSerialNumber：必须先回空 ack 0x103e1，
+                            // 再主动发 0x201c0。缺这个 ack 仪表不会进入媒体配置阶段，约 10 秒后 EOF 断连。
+                            sendControl(s,cmd+1,null); // 0x103e1 空确认
+                            JSONObject snInfo=new JSONObject();
+                            try{snInfo=new JSONObject(new String(m.payload(),StandardCharsets.UTF_8));}catch(Exception ignored){}
+                            String sn=snInfo.optString("sn","");
+                            sendControl(s,0x201c0,new JSONObject().put("isOk",true).put("errCode",0)
+                                .put("errMsg","").put("id",sn).put("client_set","easy_conn").toString());
+                            reply=false;listener.log(brand()+" SN 校验通过（已回 0x103e1 + 0x201c0）");
+                        }
                         break;
                     case 0x0:case 0x20591:case 0x70000001:reply=false;break;
                     case 0x10010:
                         JSONObject info=json(m);
                         String name=info.optString("HUName");
-                        if(zeeho() ? !route.target().name().equals(name)
-                                || !DeviceCatalog.zeehoCandidate(name) || !info.optBoolean("supportScreenMirroring")
-                                : !"TL-DASH-V2".equals(name))
-                            throw new IOException("仪表身份或投屏能力与所选配置不一致");
-                        String huid=info.optString("HUID");if(huid.isEmpty())throw new IOException("仪表未提供会话身份");
+                        if(name.isEmpty())name=info.optString("huName");
+                        if(cfmoto()) {
+                            if(!DeviceCatalog.cfmotoCandidate(name))throw new IOException("春风仪表身份不匹配："+name);
+                        } else if(zeeho()) {
+                            if(!route.target().name().equals(name) || !DeviceCatalog.zeehoCandidate(name) || !info.optBoolean("supportScreenMirroring"))
+                                throw new IOException("仪表身份或投屏能力与所选配置不一致");
+                        } else if(!"TL-DASH-V2".equals(name))throw new IOException("仪表身份或投屏能力与所选配置不一致");
+                        String huid=info.optString("HUID");if(huid.isEmpty())huid=info.optString("huid");
+                        if(huid.isEmpty())throw new IOException("仪表未提供会话身份");
                         instrumentIdentity=huid;response=phoneInfo(huid);identified.countDown();listener.log(brand()+"能力已核对："+name);break;
                     case 0x10450:
                         long time=System.currentTimeMillis();response=new JSONObject().put("time",time).put("currentTime",time+TimeZone.getDefault().getOffset(time)).put("currentTimeZone",TimeZone.getDefault().getID()).toString();break;
                     case 0x80000010:reply=false;break;
-                    case 0x20021:case 0x20031:reply=false;break; // Responses, never requests.
-                    default:throw new IOException("未支持的 "+brand()+" 协商命令 0x"+Integer.toHexString(cmd));
+                    // 这些是响应包（请求码+1），不再回应，避免往返循环。与 iPhone 原版一致。
+                    case 0x20021:case 0x20031:case 0x204c1:case 0x20491:
+                    case 0x20051:case 0x205a1:
+                        reply=false;break;
+                    default:
+                        // 春风/极核：这些是通知类命令，MotoPlay 要求回一个"保持 identifier 的空 ack"，
+                        // 否则仪表一直等确认，约 10 秒后主动断开（日志表现为此命令后 EOFException）。
+                        // 对齐 iPhone 原版 TailingProtocol.zeehoExtensionReply 的命令清单。
+                        if((cfmoto()||zeeho()) && (cmd==0x10470||cmd==0x104a0||cmd==0x103b0||cmd==0x103a0||cmd==0x10020)) {
+                            sendControl(s,cmd+1,null,m.identifier());
+                            listener.log(brand()+"会话通知 0x"+Integer.toHexString(cmd)+" 已回 0x"+Integer.toHexString(cmd+1)+" 确认（identifier="+m.identifier()+"）");
+                            reply=false;break;
+                        }
+                        // 车上按键/未知命令可能从这条通道下来：只记日志、不中断会话（与 iPhone 原版一致）。
+                        String payloadText=new String(m.payload(),StandardCharsets.UTF_8);
+                        if(payloadText.length()>120)payloadText=payloadText.substring(0,120);
+                        listener.log(brand()+"会话命令 0x"+Integer.toHexString(cmd)+"（未处理，已忽略）"
+                            +(payloadText.isEmpty()?"":" payload="+payloadText));
+                        reply=false;break;
                 }
                 if(reply)sendControl(s,cmd+1,response);
                 if(cmd==0x20000 && zeeho()) {
@@ -149,7 +217,10 @@ final class TailingConnection implements AutoCloseable {
         catch(IOException e){fail(e);}
     }
     private void sendControl(Socket s,int command,String json)throws IOException {
-        synchronized(s){s.getOutputStream().write(TailingProtocol.message(command,json));s.getOutputStream().flush();}
+        sendControl(s,command,json,0);
+    }
+    private void sendControl(Socket s,int command,String json,int identifier)throws IOException {
+        synchronized(s){s.getOutputStream().write(TailingProtocol.message(command,json,identifier));s.getOutputStream().flush();}
     }
     private String display()throws Exception {return display(1);}
     private String display(int mode)throws Exception {
@@ -170,8 +241,10 @@ final class TailingConnection implements AutoCloseable {
         JSONObject j=new JSONObject().put("pxcVersion","1.0.2").put("phoneUUID",phoneId).put("phoneBrand",Build.BRAND).put("phoneModel",Build.MODEL)
             .put("phoneOsVersion",Integer.toString(Build.VERSION.SDK_INT)).put("phoneOs","Android").put("package",context.getPackageName())
             .put("versionCode",BuildConfig.VERSION_CODE).put("token",0).put("pubkey",Base64.encodeToString(keys.getPublic().getEncoded(),Base64.NO_WRAP))
-            .put("encryptedHUID",Base64.encodeToString(signedIdentity,Base64.NO_WRAP)).put("bluetoothName","").put("supportH264IFrame",zeeho());
-        if(zeeho())j.put("supportFunctionEx",1073741952);else j.put("supportFunction",128);
+            .put("encryptedHUID",Base64.encodeToString(signedIdentity,Base64.NO_WRAP)).put("bluetoothName",cfmoto()?"CarWithin":"").put("supportH264IFrame",zeeho()||cfmoto());
+        if(cfmoto())j.put("supportFunction",0).put("appVersionFingerPrint","carwithin");
+        else if(zeeho())j.put("supportFunctionEx",1073741952);
+        else j.put("supportFunction",128);
         return j.toString();
     }
     private void auxiliary(Socket s)throws Exception {
@@ -180,8 +253,28 @@ final class TailingConnection implements AutoCloseable {
         while(!closed) {
             TailingProtocol.Auxiliary request=TailingProtocol.readAuxiliary(in);
             int command=request.command(),token=request.token();byte[] payload=request.payload();
+            // 心跳/空包（0 字节，如 0x40）不记日志，避免刷屏把关键日志冲掉；
+            // 有实际 payload 的命令才记录，关键命令在下方 case 内另有专门日志。
+            if(payload.length>0)listener.log(brand()+"配套通道 0x"+Integer.toHexString(command)+"（"+payload.length+" 字节）");
             switch(command) {
                 case 16:
+                    if(cfmoto()){
+                        // 春风：payload 前 4 字节为 uint16LE 宽 + uint16LE 高，尺寸由仪表动态上报。
+                        if(payload.length<4)throw new IOException("春风媒体配置缺少尺寸");
+                        ByteBuffer cb=ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN);
+                        int w=cb.getShort()&65535,h=cb.getShort()&65535;
+                        if(w<240||w>1920||h<240||h>1080)throw new IOException("春风媒体尺寸超出范围："+w+"×"+h);
+                        long fps4=payload.length>=8?(cb.getInt()&0xFFFFFFFFL):0;
+                        int fps=(fps4>=1&&fps4<=60)?(int)fps4:30;
+                        int encoder=payload.length>=12?cb.getInt():2;if(encoder==0)encoder=2;
+                        byte ext=payload.length>=30?payload[29]:0;
+                        int aw=w&~1,ah=(h%2==0)?h:h+1;
+                        negotiatedWidth=aw;negotiatedHeight=ah;negotiatedFps=fps;
+                        byte[] cfmResp=ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
+                            .putInt(encoder).putShort((short)aw).putShort((short)ah).put(ext).array();
+                        out.write(TailingProtocol.auxiliary(17,token,cfmResp));out.flush();configured=true;
+                        listener.log("春风媒体配置已回应："+w+"×"+h+"@"+fps+"fps → 编码 "+aw+"×"+ah);break;
+                    }
                     if(payload.length<32)throw new IOException("台铃媒体配置过短");
                     int dimensions=ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN).getInt();
                     int expected=zeeho()?(488<<16|1024):(272<<16|480);
@@ -219,14 +312,26 @@ final class TailingConnection implements AutoCloseable {
         if(request.command()!=114||request.payload().length!=0)throw new IOException("台铃逐帧请求格式不匹配");
         TailingProtocol.writeJpeg(s.getOutputStream(),jpeg);
     }
+    private int framesSent;
     void sendAvc(byte[] annexB)throws IOException {
         check();
         Socket s=video;
-        if(s==null)throw new IOException("极核视频通道未连接");
+        if(s==null)throw new IOException(brand()+"视频通道未连接");
         s.setSoTimeout(5000);
+        OutputStream out=s.getOutputStream();
+        if(cfmoto()){
+            // 春风：仪表用 auxiliary 114 逐帧拉取，回包即 [4字节长度][Annex-B]，无 feedback/prefix。
+            TailingProtocol.Auxiliary req=TailingProtocol.readAuxiliary(s.getInputStream());
+            if(req.command()!=114)throw new IOException("春风逐帧请求命令不匹配："+req.command());
+            out.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(annexB.length).array());
+            out.write(annexB);out.flush();
+            framesSent++;
+            // 前 5 帧记录用于确认推帧已启动，之后每 300 帧（约每 15 秒）记一次，避免刷屏。
+            if(framesSent<=5||framesSent%300==0)listener.log("春风第 "+framesSent+" 帧 "+annexB.length+" 字节已送");
+            return;
+        }
         if(!TailingProtocol.feedback(TailingProtocol.exact(s.getInputStream(),8)))
             throw new IOException("极核逐帧请求格式不匹配");
-        OutputStream out=s.getOutputStream();
         if(!videoPrefixSent){out.write(new byte[8]);videoPrefixSent=true;}
         out.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(annexB.length).array());
         out.write(annexB);
