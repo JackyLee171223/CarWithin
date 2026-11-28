@@ -36,6 +36,13 @@ jobs:
           fi
           echo "SDK platforms:"; ls "$ANDROID_HOME/platforms"
 
+      # 使用本仓库固定的 debug keystore，使云端 APK 与项目历史发行版签名一致、可直接覆盖安装。
+      # debug keystore 是 Android SDK 公开的默认调试证书（storepass=android, keypass=android），非敏感信息。
+      - name: Restore project debug keystore
+        run: |
+          mkdir -p "$HOME/.android"
+          base64 -d android/debug.keystore.b64 > "$HOME/.android/debug.keystore"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
