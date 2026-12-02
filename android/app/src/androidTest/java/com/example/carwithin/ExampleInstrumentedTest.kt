@@ -1,4 +1,4 @@
-package com.example.carwithin
+package com.cfmoto.carwithin
 
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4

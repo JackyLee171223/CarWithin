@@ -1,33 +1,43 @@
-> ## ⚠️ 这是一个 Fork：CarWithin · 春风 450CLC 圆屏版
+> ## 春风 450CLC 专用版 · CarWithin Fork（v1.1.0）
 >
-> 本仓库 fork 自 **[xmz28/CarWithin](https://github.com/xmz28/CarWithin)**，在**原项目 Android 端**基础上做了针对性适配，目标是让 **春风 CFMOTO 450CLC 的 3.5 寸圆屏仪表**也能用上 CarWithin 的本地 CarLife（Car+）投屏。原项目的 iOS 功能、协议与全部其他适配均保持不变。
+> 本仓库是 **[xmz28/CarWithin](https://github.com/xmz28/CarWithin)** 的 Android 端 Fork，**专为春风 CFMOTO 450CLC 的 3.5 寸圆屏仪表打造**：包名 `com.cfmoto.carwithin`，应用名 `CFMOTO CarWithin`。已移除九号、关注作者、咖啡、检查更新等与本车型无关入口，仅保留春风投屏所需功能。
 >
 > **本项目不是原项目的官方版本**，仅供个人学习与设备适配研究使用。原作者与全部贡献者的署名、版权与许可证在文末原样保留。
 >
-> ### 本 Fork 的改动（相对上游 Android 1.0.0）
+> ### v1.1.0 更新（春风 450CLC 专用）
+>
+> - **Car+ 画面调节**：新增「画面位移」（左右/上下，−100~100）、「画面缩放」（50~200%）、「四边边距」三项调节，均为可折叠面板（未展开 `>` / 展开向下），滑块收起后点开对应项才显示；投屏输出与圆屏预览严格一致、所见即所得，均基于 544×512 仪表画布。
+> - **画面裁切算法统一**：四边边距内缩 → 按比例裁切填充 → 缩放 → 位移，投屏编码与预览共用同一套 `drawCropped`，所见即所得。
+> - **投屏自动重连**：仪表端 TCP 断连（EOFException/超时）或转码失败后按 2/4/8/15 秒退避自动重连，稳定推流后清零；用户主动停止、CarLife/仪表断开时不重连；失败态界面复位、可重新投屏。
+> - **测试图与定位标定图**：原「动态测试图」保留为动态彩条，「投送测试图」新增下拉可选「动态测试图 / 定位标定图」；内置 12 定位点抗遮挡标定图，投到仪表后拍照可精确校正透视、定位原生 UI 遮挡区域。
+> - **界面图标统一**：帧率/码率下拉箭头改向下、扫描仪表改刷新符号、日志条目改动作图标。
+> - **精简与瘦身**：删除无关车型与入口代码资源，开启 R8 与资源压缩，APK 约 3 MB，zipalign + v2/v3 签名校验通过，可覆盖安装。
+>
+> ### 基础适配（相对上游 Android 1.0.0）
 >
 > | # | 文件 | 改动 |
 > |---|---|---|
-> | 1 | `StreamProfile.java` | 新增 `CFMOTO_TCP` 协议枚举与 `cfmoto35()` 圆屏输出预设 |
+> | 1 | `StreamProfile.java` | 仅保留春风 `CFMOTO_CLC` 圆屏输出预设（544×512） |
 > | 2 | `DeviceCatalog.java` | 新增 `cfmotoCandidate()`，匹配 `CFMOTO-XXXXXX` 与 `DIRECT-go-CFMOTO-XXXXXX` 设备名 |
-> | 3 | `InstrumentOutput.kt` | 新增 `InstrumentModel.CFMOTO_CLC`（"春风450CLC 3.5寸(圆屏)"）；`VideoPreview` 增加四边边距与"画面铺满内切圆、center-crop 不变形"的绘制 |
-> | 4 | `TailingConnection.java` | **春风 PXC 协议完整移植**：10930 探测重试、响应命令识别、SN 校验应答、`0x10470` 等通知的 identifier 保持 ack、媒体尺寸协商、逐帧 `[4字节长度][AnnexB]` 推流；修复 60 秒控制通道超时误断连；控制台日志降频 |
-> | 5 | `TailingProtocol.java` | `Message` 保留第 4 字段 identifier，`message()` 支持 identifier 回显（通知 ack 必需） |
-> | 6 | `MirrorSession.java` | H.264 推流分支纳入春风，编码宽高/FPS/码率使用仪表协商结果 |
-> | 7 | `ProjectionService.kt` | 投屏状态增加四边边距字段并持久化；新增带时间戳的日志环形缓冲、一键复制与清空 |
-> | 8 | `MainActivity.kt` | 新增「Car+ 画面边距」设置页（四滑块 + 圆屏实时预览，边距 0 = 铺满圆）；投屏页与诊断页各加「一键复制日志 / 清空日志」 |
+> | 3 | `InstrumentOutput.kt` | `InstrumentModel.CFMOTO_CLC`；`VideoPreview` 四边边距 + 缩放 + 位移统一裁切绘制 |
+> | 4 | `TailingConnection.java` | **春风 PXC 协议完整移植**：10930 探测重试、响应命令识别、SN 校验应答、`0x10470` 等通知 identifier 保持 ack、媒体尺寸协商、逐帧 `[4字节长度][AnnexB]` 推流；修复 60 秒控制通道超时误断连 |
+> | 5 | `TailingProtocol.java` | `Message` 保留第 4 字段 identifier，`message()` 支持回显（通知 ack 必需） |
+> | 6 | `MirrorSession.java` | 春风 H.264 推流分支、编码宽高/FPS/码率使用仪表协商结果、动态/标定两种测试图帧源 |
+> | 7 | `ProjectionService.kt` | 四边边距/缩放/位移状态持久化、断线自动重连、带时间戳日志缓冲与一键复制/清空 |
+> | 8 | `MainActivity.kt` | 主页连接状态与设备扫描、设置页「Car+ 画面调节」「投屏」「日志」分组、图标语义统一 |
 >
-> 合计：**8 个源码文件，约 386 行新增 / 38 行删除**（不含 README 与 CI 配置）。所有改动仅涉及 Android 端，未修改上游 iOS 代码。
+> 所有改动仅涉及 Android 端，未修改上游 iOS 代码。
 >
 > ### 下载与构建
 >
-> - 本 Fork 的 Android APK 由 GitHub Actions 在云端构建，见仓库 **Actions** 页签下的 `Build Android (450CLC)` 工作流，可从一次成功运行的 **Artifacts** 下载。
-> - 本地构建：用 Android Studio 打开 `android/` 目录，需要 **JDK 21 + Android SDK 37**，执行 `./gradlew assembleDebug`（Windows 用 `.\gradlew.bat`）。产物在 `android/app/build/outputs/apk/debug/`。
+> - **正式版 APK**：见本仓库 [Releases](https://github.com/JackyLee171223/CarWithin/releases) 的 **v1.1.0**（春风450专用），下载 `CarWithin-450CLC.apk`。
+> - 云端构建：仓库 **Actions** 页签 `Build Android (450CLC)` 工作流，成功运行的 **Artifacts** 可下载。
+> - 本地构建：用 Android Studio 打开 `android/` 目录，需 **JDK 21 + Android SDK 37**，执行 `./gradlew assembleDebug`（Windows 用 `.\gradlew.bat`）。产物在 `android/app/build/outputs/apk/debug/`。
 > - 使用方法见 [android/README.md](android/README.md)。
 >
 > ### 真机验证
 >
-> 已在 **OnePlus PLZ110 / Android 17**、春风 **CFMOTO-8C48FB** 仪表的 450CLC 3.5 寸圆屏上验证：P2P 连接、协议握手、媒体协商（544×512@30fps）与 H.264 推流均跑通，连续投屏 10+ 分钟（11000+ 帧）未断连。其他手机、系统版本与仪表固件仍需独立验证。
+> 已在 **OnePlus PLZ110 / Android 17**、春风 **CFMOTO-8C48FB** 仪表的 450CLC 3.5 寸圆屏上验证：P2P 连接、协议握手、媒体协商（544×512@30fps）与 H.264 推流均跑通，连续投屏 10+ 分钟（11000+ 帧）。其他手机、系统版本与仪表固件仍需独立验证；画面调节与自动重连为 1.1.0 新增，建议实车进一步确认。
 >
 > ### 🙏 致敬原作者
 >

@@ -1,4 +1,4 @@
-package com.example.carwithin;
+package com.cfmoto.carwithin;
 
 import org.junit.Test;
 import java.io.ByteArrayOutputStream;

@@ -37,3 +37,9 @@ __pycache__/
 # Local analysis artifacts
 analysis/
 reference/
+
+# Editor backups (never commit)
+*.bak
+*.bak.*
+*.bak_*_2026*
+*.orig
