@@ -2,7 +2,7 @@ import Foundation
 
 /// Stable IDs are saved independently of menu order. All added profiles await CarWithin road tests.
 enum MotorcycleProfile: String, CaseIterable {
-    case cfmoto700MT, cfmoto800MT, cfmoto675SRR, benelliTRK, vogeDS800X, zontes368E, zontes368G, zontes703RR, qjSRT550
+    case cfmoto700MT, cfmoto800MT, cfmoto675SRR, cfmoto450CLC, benelliTRK, vogeDS800X, zontes368E, zontes368G, zontes703RR, qjSRT550
     case kove625X, moriniXCape1200, kove450Rally, kove800X, shouqu, koveInstrument
 
     enum Transport { case easyConn, yunmo, thinkerRide, shouqu, erya }
@@ -18,6 +18,7 @@ enum MotorcycleProfile: String, CaseIterable {
     var title: String {
         let names: [Self: String] = [
             .cfmoto700MT: "春风 700MT-ADV", .cfmoto800MT: "春风 800MT", .cfmoto675SRR: "春风 675SRR",
+            .cfmoto450CLC: "春风 450CL-C 圆屏",
             .benelliTRK: "贝纳利 TRK 502/702/702X", .vogeDS800X: "无极 DS800X", .zontes368E: "升仕 368E",
             .zontes368G: "升仕 368G", .zontes703RR: "升仕 703RR", .qjSRT550: "钱江 SRT550",
             .kove625X: "凯越 625X", .moriniXCape1200: "摩托莫里尼 X-Cape 1200",
@@ -27,13 +28,13 @@ enum MotorcycleProfile: String, CaseIterable {
     var menuTitle: String { self == .shouqu ? title : title + CWL("（实验）") }
     var width: Int {
         switch self { case .shouqu: return 960; case .kove625X, .koveInstrument: return 640; case .moriniXCape1200: return 1024
-        case .kove450Rally: return 1280; case .kove800X: return 600; default: return 1280 }
+        case .kove450Rally: return 1280; case .kove800X: return 600; case .cfmoto450CLC: return 544; default: return 1280 }
     }
     var height: Int {
         switch self { case .shouqu: return 416; case .kove625X, .koveInstrument: return 480; case .moriniXCape1200: return 464
-        case .kove450Rally: return 640; case .kove800X: return 1024; default: return 720 }
+        case .kove450Rally: return 640; case .kove800X: return 1024; case .cfmoto450CLC: return 512; default: return 720 }
     }
-    var fps: Int { transport == .shouqu ? 5 : (transport == .yunmo || transport == .erya) ? 10 : 30 }
+    var fps: Int { transport == .shouqu ? 5 : (transport == .yunmo || transport == .erya) ? 10 : (self == .cfmoto450CLC ? 25 : 30) }
     var defaultAddress: String { transport == .yunmo ? "192.168.4.1" : "" }
     var byteCatBLE: Bool { self == .kove450Rally }
     var detail: String {
@@ -56,10 +57,14 @@ enum MotorcycleProfile: String, CaseIterable {
         if transport == .thinkerRide { text += "\n" + CWL("先扫描并选择自己的仪表蓝牙。连接会执行配对和投屏启停，请按仪表提示确认。") }
         if self == .kove450Rally { text += "\n" + CWL("连接过程中，在仪表上长按向上键开启投屏。") }
         if self == .cfmoto675SRR { text += "\n" + CWL("部分固件使用 Wi-Fi Direct；需先确认 iPhone 能加入仪表网络，不能保证所有固件可用。") }
+        if self == .cfmoto450CLC {
+            text = CWL("春风 450CL-C 3.5 寸圆屏：让 iPhone 加入仪表 Wi-Fi，打开仪表投屏后启动 CarPlay。画面经 PXC(10920/10921/10922) 推送，尺寸由仪表握手协商（实车 544×512）。可在「画面」页调节四边边距、缩放与位移，让画面避开圆屏遮挡。")
+        }
         if self == .zontes368G || self == .zontes703RR || self == .kove800X { text += "\n" + CWL("上游仍有部分功能或车型兼容性未确认，车把控制尚未接入。") }
         return text
     }
     var pxcProfile: CfmotoProfile {
-        .init(width: width, height: height, fps: 30, bitrate: 3_500_000, label: title, discoversEasyConn: true)
+        if self == .cfmoto450CLC { return .round35 }
+        return .init(width: width, height: height, fps: 30, bitrate: 3_500_000, label: title, discoversEasyConn: true)
     }
 }

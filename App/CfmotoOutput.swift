@@ -19,9 +19,18 @@ struct CfmotoProfile: Equatable {
     let label: String
 
     var discoversEasyConn = false
+    /// 非 nil 时启用圆屏画面调节（四边边距/缩放/位移），nil 时沿用原有等比居中算法。
+    /// 仅春风 450CL-C 3.5 寸圆屏使用。
+    var frameAdjust: FrameAdjust? = nil
 
     static let fiveInch = CfmotoProfile(width: 800, height: 386, fps: 25, bitrate: 2_500_000, label: "春风 5 寸")
     static let sixInch = CfmotoProfile(width: 1024, height: 515, fps: 30, bitrate: 4_500_000, label: "春风 6.2 寸")
+    /// 春风 450CL-C 3.5 寸圆屏：初始 720×720，握手时由仪表动态协商（实车为 544×512）。
+    /// H.264 over PXC(10920/10921/10922)，25 FPS / 2.5 Mbit/s，启用圆屏画面调节。
+    static var round35: CfmotoProfile {
+        CfmotoProfile(width: 720, height: 720, fps: 25, bitrate: 2_500_000,
+                      label: "春风 450CL-C 圆屏", discoversEasyConn: true, frameAdjust: .load())
+    }
 
     var encodeWidth: Int { width - width % 2 }
     var encodeHeight: Int { height % 2 == 0 ? height : height + 1 }
@@ -400,12 +409,17 @@ final class CfmotoOutput {
                 buffer = created
             }
             let source = CIImage(cvPixelBuffer: image)
+            let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            // 450CL-C 圆屏：按四边边距 + 缩放 + 位移合成（与 Android 所见即所得一致）。
+            if let adjust = profile.frameAdjust {
+                adjust.render(source, into: buffer, width: width, height: height, compositor: compositor)
+                return buffer
+            }
             let scale = min(CGFloat(width) / source.extent.width, CGFloat(height) / source.extent.height)
             let scaled = source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             let positioned = scaled.transformed(by: CGAffineTransform(
                 translationX: (CGFloat(width) - scaled.extent.width) / 2,
                 y: (CGFloat(height) - scaled.extent.height) / 2))
-            let bounds = CGRect(x: 0, y: 0, width: width, height: height)
             compositor.render(positioned.composited(over: CIImage(color: .black)).cropped(to: bounds),
                               to: buffer, bounds: bounds, colorSpace: CGColorSpaceCreateDeviceRGB())
             return buffer
