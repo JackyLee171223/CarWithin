@@ -25,6 +25,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import javax.crypto.Cipher;
 import javax.crypto.spec.SecretKeySpec;
 
+import com.cfmoto.carwithin.vendor.VendorDetector;
+
 /**
  * CarLife 车机端（HU）协议栈：连接本机 127.0.0.1 上的 7 个端口，完成 CarLife 2.0 握手
  * （版本协商 → 手机身份证明 → 内容加密协商 RSA/AES → 视频初始化 → 视频流 → 反向触控）。
@@ -132,6 +134,8 @@ public final class CarLifeLink {
     private final int reqWidth;
     private final int reqHeight;
     private final int reqFps;
+    /** 当前机型档位：决定手机身份证明的校验策略（OPPO 严格 MD5，其余品牌宽松放行）。 */
+    private final int vendorMode;
 
     private final Map<Channel, Socket> sockets = new java.util.concurrent.ConcurrentHashMap<>();
     private final Object writeLock = new Object();
@@ -170,10 +174,16 @@ public final class CarLifeLink {
     private final AtomicLong videoFrames = new AtomicLong();
 
     public CarLifeLink(Callback callback, int width, int height, int fps) {
+        this(callback, width, height, fps, VendorDetector.MODE_OPLUS);
+    }
+
+    /** 带机型档位的构造：非 OPPO 车联走宽松身份证明，避免各家 proof 算法差异导致握手失败。 */
+    public CarLifeLink(Callback callback, int width, int height, int fps, int vendorMode) {
         this.callback = callback;
         this.reqWidth = width;
         this.reqHeight = height;
         this.reqFps = fps;
+        this.vendorMode = vendorMode;
     }
 
     public int getCanvasWidth() {
@@ -464,10 +474,18 @@ public final class CarLifeLink {
                 if (!challengeIssued) {
                     throw new IOException("未发送挑战就收到证明");
                 }
-                boolean ok = expectedProof(mdBrand, mdModel, mdSdk, challengeHex).equalsIgnoreCase(proof);
+                // 身份证明策略随机型档位而变：
+                //  - OPPO Car+：算法已由 8.6.8 反编译确认，保持严格 MD5 校验；
+                //  - 小米/vivo/荣耀：各家的 proof 算法不同（carone 实测直接回 PASSED 即可），
+                //    严格校验会误判，故只记录、宽松放行，避免握手卡在身份阶段。
+                boolean strictOk = expectedProof(mdBrand, mdModel, mdSdk, challengeHex)
+                        .equalsIgnoreCase(proof);
+                boolean ok = strictOk || vendorMode != VendorDetector.MODE_OPLUS;
                 phoneVerified = ok;
-                state("手机身份证明：" + (ok ? "通过" : "失败"));
-                d("proof 校验 " + (ok ? "通过" : "失败"));
+                state("手机身份证明：" + (ok ? "通过" : "失败")
+                        + (vendorMode != VendorDetector.MODE_OPLUS ? "（宽松）" : ""));
+                d("proof 校验 " + (strictOk ? "严格通过" : "不匹配")
+                        + " 档位=" + vendorMode + " → " + (ok ? "放行" : "拒绝"));
                 sendCmd(MSG_VERIFIED_PHONE_RESULT, new Proto.Writer().bool(1, ok).toByteArray());
                 if (!ok) {
                     close("手机身份证明校验失败");

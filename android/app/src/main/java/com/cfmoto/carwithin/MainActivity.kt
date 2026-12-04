@@ -1,7 +1,6 @@
 package com.cfmoto.carwithin
 
 import android.Manifest
-import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -45,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.cfmoto.carwithin.ui.theme.CarWithinTheme
+import com.cfmoto.carwithin.vendor.VendorDetector
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -208,6 +208,36 @@ class MainActivity : ComponentActivity() {
                             }
                             Page.SETTINGS -> {
                                 Group("连接与画面") {
+                                    var vendorExpanded by remember { mutableStateOf(false) }
+                                    Box(Modifier.fillMaxWidth()) {
+                                        Setting(Icons.Outlined.Search, Indigo, "车联品牌",
+                                            state.vendorName + (if (state.vendorAuto) " · 自动" else " · 手动"),
+                                            enabled = idle,
+                                            trailing = {
+                                                Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.graphicsLayer(
+                                                        rotationZ = if (vendorExpanded) 180f else 0f))
+                                            }) { vendorExpanded = true }
+                                        Box(Modifier.align(Alignment.TopEnd)) {
+                                            DropdownMenu(vendorExpanded, { vendorExpanded = false },
+                                                modifier = Modifier.width(190.dp).heightIn(max = 320.dp)) {
+                                                DropdownMenuItem(text = { Text("自动检测机型") }, onClick = {
+                                                    service?.selectVendor(-1)
+                                                    vendorExpanded = false
+                                                })
+                                                HorizontalDivider()
+                                                intArrayOf(VendorDetector.MODE_OPLUS, VendorDetector.MODE_XIAOMI,
+                                                    VendorDetector.MODE_VIVO, VendorDetector.MODE_HONOR).forEach { mode ->
+                                                    DropdownMenuItem(text = { Text(VendorDetector.name(mode)) }, onClick = {
+                                                        service?.selectVendor(mode)
+                                                        vendorExpanded = false
+                                                    })
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Rule()
                                     var fpsExpanded by remember { mutableStateOf(false) }
                                     Box(Modifier.fillMaxWidth()) {
                                         Setting(ImageVector.vectorResource(R.drawable.ic_frame_speed), Indigo, "画面帧率", "${state.fps} FPS",
@@ -292,6 +322,9 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }
+                                Group("支持") {
+                                    Setting(Icons.Outlined.Info, Blue, "关于", BuildConfig.VERSION_NAME) { page = Page.ABOUT }
+                                }
                                 Group("日志") {
                                     if (service != null) Setting(Icons.AutoMirrored.Outlined.List, Indigo, "一键复制日志", "复制完整日志",
                                         trailing = { Icon(Icons.Outlined.Share, contentDescription = null,
@@ -306,9 +339,6 @@ class MainActivity : ComponentActivity() {
                                     if (state.logs.isEmpty()) Text("暂无日志", Modifier.padding(16.dp))
                                     else state.logs.forEach { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
                                         style = MaterialTheme.typography.bodySmall) }
-                                }
-                                Group("支持") {
-                                    Setting(Icons.Outlined.Info, Blue, "关于", BuildConfig.VERSION_NAME) { page = Page.ABOUT }
                                 }
                             }
                             Page.ABOUT -> {
@@ -352,7 +382,8 @@ class MainActivity : ComponentActivity() {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.weight(1f)) {
                         Text("本机 CarLife", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        Text("OPPO Car+", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Text(state.vendorName + (if (state.vendorAuto) " · 自动检测" else " · 手动"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall)
                     }
                     if (state.carLifeRunning) TextButton(onClick = fullScreen) { Text("全屏") }
@@ -375,7 +406,7 @@ class MainActivity : ComponentActivity() {
                         if (state.carLifeRunning) service.stopCarLife()
                         else {
                             service.startCarLife(withInstrument = true, canReconnect = hasWifiPermission())
-                            openCarPlus(this@MainActivity, service)
+                            service.launchVendorApp()
                         }
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -445,17 +476,6 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun openCarPlus(activity: Activity, service: ProjectionService) {
-        val carPlus = "com.oplus.ocar"
-        val direct = Intent().setComponent(ComponentName(carPlus, "$carPlus.CarlifeActivity"))
-        if (runCatching { activity.startActivity(direct) }.isSuccess) return
-        val menu = packageManager.getLaunchIntentForPackage(carPlus)
-        if (menu != null && runCatching { activity.startActivity(menu) }.isSuccess) {
-            service.record("已打开 Car+，请进入 CarLife 连接界面")
-        } else {
-            service.record("无法直接打开 Car+，请从系统车联界面手动进入 CarLife")
-        }
-    }
 }
 
 

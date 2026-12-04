@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Build
 import android.net.wifi.p2p.WifiP2pDevice
 import android.os.Binder
 import android.os.Handler
@@ -15,6 +16,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.Surface
 import com.cfmoto.carwithin.vendor.carlife.CarLifeLink
+import com.cfmoto.carwithin.vendor.CarPlusLauncher
+import com.cfmoto.carwithin.vendor.VendorDetector
 import com.cfmoto.carwithin.vendor.media.H264Decoder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,6 +50,10 @@ internal data class ProjectionState(
     val fps: Int = 20,
     val bitrate: Int = 2_500_000,
     val model: InstrumentModel = InstrumentModel.CFMOTO_CLC,
+    // 车联档位：由机型自动检测得出，用户也可手动覆盖（-1 表示自动）。
+    val vendorMode: Int = VendorDetector.MODE_OPLUS,
+    val vendorName: String = VendorDetector.name(VendorDetector.MODE_OPLUS),
+    val vendorAuto: Boolean = true,
     val logs: List<String> = emptyList(),
     // Car+ 画面四边边距（输出坐标像素），用于春风圆屏等需要往里缩画面的场景。
     val marginLeft: Int = 0,
@@ -113,6 +120,22 @@ class ProjectionService : Service() {
         preview.setMargins(savedMargins[0], savedMargins[1], savedMargins[2], savedMargins[3])
         preview.setZoom(savedZoom)
         preview.setOffset(savedOffsetX, savedOffsetY)
+
+        // 机型自动检测：读取用户手动覆盖档位，否则按 Build.MANUFACTURER / BRAND 猜一家。
+        // -1 = 自动；>=0 = 用户手动选的档位。识别不了默认 OPPO（历史行为）。
+        val detected = VendorDetector.detect(Build.MANUFACTURER, Build.BRAND)
+                ?: VendorDetector.MODE_OPLUS
+        val savedMode = settings.getInt("vendor_mode", -1)
+        val autoMode = savedMode < 0
+        val effectiveMode = if (autoMode) detected else savedMode
+        mutableState.update {
+            it.copy(vendorMode = effectiveMode, vendorName = VendorDetector.name(effectiveMode),
+                vendorAuto = autoMode)
+        }
+        // 车联拉起日志汇入本应用日志缓冲，便于「一键复制日志」排查。
+        CarPlusLauncher.setSink { message -> record(message) }
+        record("车联档位：" + (if (autoMode) "自动检测 → " else "手动 → ") + VendorDetector.name(effectiveMode)
+                + "（" + Build.MANUFACTURER + " / " + Build.BRAND + "）" + CarPlusLauncher.describe(this))
         p2p = P2pController(this, object : P2pController.Listener {
             override fun log(message: String) = record(message)
             override fun peers(peers: List<WifiP2pDevice>) = mutableState.update { it.copy(peers = peers) }
@@ -159,6 +182,36 @@ class ProjectionService : Service() {
         if (state.value.connecting || route != null) return
         mutableState.update { it.copy(model = model) }
         settings.edit().putString("model", model.name).apply()
+    }
+
+    /** 手动选择车联档位（-1 = 回到自动检测）；会话进行中不允许切换。 */
+    internal fun selectVendor(mode: Int) {
+        if (state.value.carLifeRunning) {
+            record("请先停止 CarLife 再切换车联品牌")
+            return
+        }
+        val auto = mode < 0
+        val effective = if (auto) {
+            VendorDetector.detect(Build.MANUFACTURER, Build.BRAND) ?: VendorDetector.MODE_OPLUS
+        } else mode
+        mutableState.update { it.copy(vendorMode = effective, vendorName = VendorDetector.name(effective), vendorAuto = auto) }
+        settings.edit().putInt("vendor_mode", if (auto) -1 else mode).apply()
+        record("车联档位已设为 " + (if (auto) "自动检测（" + VendorDetector.name(effective) + "）"
+                else VendorDetector.name(effective)))
+    }
+
+    /** 拉起当前档位对应的厂商车联 App（手机端画面源）。返回是否发出 Intent。 */
+    internal fun launchVendorApp(): Boolean {
+        val mode = state.value.vendorMode
+        val launched = CarPlusLauncher.launchVendor(this, mode)
+        if (VendorDetector.needsManualConnect(mode)) {
+            record("请在 " + VendorDetector.name(mode) + " 页面点一次「连接」，端口开启后本应用会自动接上")
+        } else if (launched) {
+            record("已拉起 " + VendorDetector.name(mode) + "，请进入 CarLife / 互联界面")
+        } else {
+            record("无法直接拉起 " + VendorDetector.name(mode) + "，请在系统车联界面手动进入 CarLife")
+        }
+        return launched
     }
 
     internal fun connect(device: WifiP2pDevice) {
@@ -230,11 +283,12 @@ class ProjectionService : Service() {
         if (source != null) return
         if (state.value.testPattern) stopOutput()
         keepRunning()
-        val session = CarLifeSession(state.value.fps)
+        val session = CarLifeSession(state.value.fps, state.value.vendorMode)
         source = session
         autoOutput = withInstrument
         session.attach(previewSurface)
-        mutableState.update { it.copy(carLifeRunning = true, source = "等待 Car+ 的本机 CarLife 连接") }
+        mutableState.update { it.copy(carLifeRunning = true,
+            source = "等待 " + state.value.vendorName + " 的本机 CarLife 连接") }
         receiver.execute { session.link.connect(45_000) }
         if (autoOutput) prepareInstrument(canReconnect)
         main.postDelayed({
@@ -244,7 +298,8 @@ class ProjectionService : Service() {
         }, 50_000)
         main.postDelayed({
             if (source === session && !session.hasPicture) {
-                finishSource(session, "等待 CarLife 首帧超时，请检查 Car+ 版本和车联界面")
+                finishSource(session, "等待 CarLife 首帧超时，请检查 " + state.value.vendorName
+                        + " 版本和车联界面（vivo/荣耀需在厂商页面点一次连接）")
             }
         }, 75_000)
     }
@@ -528,8 +583,8 @@ class ProjectionService : Service() {
         super.onDestroy()
     }
 
-    private inner class CarLifeSession(fps: Int) : CarLifeLink.Callback, H264Decoder.Listener {
-        val link = CarLifeLink(this, InstrumentOutput.WIDTH, InstrumentOutput.HEIGHT, fps)
+    private inner class CarLifeSession(fps: Int, vendorMode: Int) : CarLifeLink.Callback, H264Decoder.Listener {
+        val link = CarLifeLink(this, InstrumentOutput.WIDTH, InstrumentOutput.HEIGHT, fps, vendorMode)
         private val surfaceDecoder = SurfaceAvcDecoder(main)
         private var instrumentDecoder: H264Decoder? = null
         private var instrumentWaitingForKey = false

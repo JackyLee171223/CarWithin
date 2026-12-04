@@ -6,15 +6,28 @@ CarWithin 在同一台 Android 手机上接收系统 CarLife 画面，支持手�
 
 > **本 Fork 附加功能（春风 450CLC 圆屏版）**：新增「春风450CLC 3.5寸(圆屏)」输出选项；设置页新增「Car+ 画面边距」（上/下/左/右四滑块 + 圆屏实时预览，边距 0 = 画面铺满整个圆、四边与圆边重合）；投屏页与诊断页可「一键复制日志 / 清空日志」。详情见 [仓库首页](../README.md)。
 
+> **多品牌车联支持（本次新增）**：在保留 OPPO Car+ 的基础上，接入小米 CarWith、vivo Jovi InCar、荣耀车联。应用按 `Build.MANUFACTURER / Build.BRAND` **自动检测机型**并拉起对应车联 App；也可在「设置 → 车联品牌」手动指定或切回自动。四家均走百度 CarLife+ 七端口通道，画面/触控/投屏链路共用，仅「拉起哪家 App」和手机身份证明策略不同（OPPO 严格 MD5，其余宽松放行，逻辑参考 [carone](https://github.com/taksssss/carone)）。
+
+## 支持的车联品牌
+
+| 手机品牌 | 车联 App | 包名 | 连接动作 |
+|---|---|---|---|
+| OPPO / 一加 / 真我 | Car+ 车联 | `com.oplus.ocar` | 拉起后自动连 CarLife |
+| 小米 / 红米 / POCO | CarWith | `com.miui.carlink` | 拉起后自动连 CarLife |
+| vivo / iQOO | Jovi InCar | `com.vivo.carlauncher` | 跳厂商页面后需在手机端点一次「连接」 |
+| 荣耀 | 荣耀车联 | `com.hihonor.auto` | 跳厂商页面后需在手机端点一次「连接」 |
+
+自动检测优先按厂商/品牌关键字匹配，识别不了时默认 OPPO（历史行为）。「设置 → 车联品牌」可手动覆盖，切回「自动检测机型」即恢复按机型判断。
+
 ## 下载与安装
 
-从 [GitHub Releases](https://github.com/xmz28/CarWithin/releases) 下载带有 Android APK 附件的版本，在手机上打开 APK 并按系统提示安装。最低安装目标为 Android 8.0（API 26）。同机 CarLife 还需要手机自带兼容的车联组件，首版以 OPPO Car+ 为测试环境。其他手机、系统版本和 Car+ 版本需要独立验证。
+从 [GitHub Releases](https://github.com/xmz28/CarWithin/releases) 下载带有 Android APK 附件的版本，在手机上打开 APK 并按系统提示安装。最低安装目标为 Android 8.0（API 26）。同机 CarLife 还需要手机自带兼容的车联组件（见上表四家之一）。OPPO Car+ 已真机验证；小米 / vivo / 荣耀为本次新增接入，需按各自机型与车联版本独立验证。
 
 ## 开始使用
 
 1. 打开手机 Wi-Fi，让仪表进入其投屏或导航互联模式。
 2. 在 CarWithin 首页打开「当前输出」，选择仪表类型，扫描并连接自己的仪表。首次扫描按系统提示授予附近设备或位置权限。
-3. 回首页点「启动本机 CarLife」。进入 Car+ 后可回 CarWithin 查看界面或切换全屏。应用会向已连接的仪表发送画面，后续启动也会尝试重连上次成功连接的仪表。
+3. 回首页点「启动本机 CarLife」。应用会按机型自动拉起对应车联 App：OPPO / 小米跳转后一般自动连上；vivo / 荣耀跳转后需在厂商页面再点一次「连接」，端口开启后本应用自动接上。进入车联画面后可回 CarWithin 查看界面或切换全屏。应用会向已连接的仪表发送画面，后续启动也会尝试重连上次成功连接的仪表。
 4. 无画面时，从「当前输出」先测试动态测试图。使用结束后，在首页停止 CarLife。
 
 「设置 → 画面帧率」可选 20、25 或 30 FPS，用于本机 CarLife 和九号 5 寸。实际帧率取决于手机和仪表。其他仪表沿用各自的投屏预设。
