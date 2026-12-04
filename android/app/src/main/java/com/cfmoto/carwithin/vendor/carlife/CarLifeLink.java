@@ -124,6 +124,15 @@ public final class CarLifeLink {
         /** 一帧 H.264（Annex-B，已解密）。 */
         void onVideoFrame(byte[] data, long timestampSec);
 
+        /** 音频参数协商（navigation=TTS 播报，否则 MEDIA 媒体声）。 */
+        default void onAudioFormat(boolean navigation, int rate, int channels, int format) {}
+
+        /** 一帧音频（navigation=TTS 播报；aac=true 为 AAC 需解码，否则 S16LE PCM）。 */
+        default void onAudioFrame(boolean navigation, byte[] data, boolean aac) {}
+
+        /** 音频开始/停止（pause=true 为暂停，否则为结束重置）。 */
+        default void onAudioStopped(boolean navigation, boolean pause) {}
+
         /** 会话结束（正常停止或出错）。 */
         void onClosed(String reason);
     }
@@ -423,12 +432,38 @@ public final class CarLifeLink {
             }
             case MEDIA:
             case TTS:
+                onAudio(f);
+                break;
             case VR:
             case DATA:
-                // 本应用不转发音频，只做统计与丢弃
                 break;
             default:
                 break;
+        }
+    }
+
+    /** MEDIA/TTS 音频帧解帧：识别参数帧与 PCM/AAC 帧，解密后交给上层播放。移植自上游 CarWithin。 */
+    private void onAudio(Frame frame) {
+        boolean navigation = frame.channel == Channel.TTS;
+        int id = frame.messageId;
+        if (id == 0x00030002 || id == 0x00030003 || id == 0x00040002) {
+            callback.onAudioStopped(navigation, id == 0x00030003);
+            return;
+        }
+        if (id != 0x00030001 && id != 0x00040001 && id != 0x00030006 &&
+            id != 0x00030007 && id != 0x00040003 && id != 0x00040004) return;
+        byte[] body = frame.body;
+        if (body.length == 0) return;
+        if (encryptionOn && !navigation && body.length % 16 == 0) body = tryDecrypt(body, "MEDIA");
+        try {
+            if (id == 0x00030001 || id == 0x00040001) {
+                callback.onAudioFormat(navigation, Proto.Reader.intField(body, 1, 0),
+                    Proto.Reader.intField(body, 2, 0), Proto.Reader.intField(body, 3, 0));
+            } else {
+                callback.onAudioFrame(navigation, body, id == 0x00030007 || id == 0x00040004);
+            }
+        } catch (RuntimeException error) {
+            d("忽略无效音频数据：" + error.getClass().getSimpleName());
         }
     }
 

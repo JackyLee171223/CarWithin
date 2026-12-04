@@ -88,6 +88,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -286,6 +287,15 @@ class MainActivity : ComponentActivity() {
                                     Rule()
                                     Setting(Icons.Outlined.Settings, Indigo, "Car+ 画面调节",
                                         "缩放 ${state.zoom}%") { page = Page.MARGINS }
+                                    Rule()
+                                    Setting(Icons.Outlined.Info, Indigo, "声音在手机输出",
+                                        if (state.soundOnPhone) "由本 App 从手机播放（可经蓝牙到车机）" else "默认（不接管音频）",
+                                        trailing = {
+                                            Switch(
+                                                checked = state.soundOnPhone,
+                                                onCheckedChange = { service?.setSoundOnPhone(it) },
+                                            )
+                                        })
                                 }
                                 Group("投屏") {
                                     Text(state.output, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)

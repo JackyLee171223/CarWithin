@@ -65,6 +65,8 @@ internal data class ProjectionState(
     // Car+ 画面位移（-100–100，正值=画面往右/往下移动）。
     val offsetX: Int = 0,
     val offsetY: Int = 0,
+    // 声音输出：true=由本 App 接管 MEDIA 音频从手机播放（可经蓝牙到车机），false=默认不接管。
+    val soundOnPhone: Boolean = true,
 )
 
 class ProjectionService : Service() {
@@ -114,7 +116,8 @@ class ProjectionService : Service() {
                 marginBottom = savedMargins[3],
                 zoom = savedZoom,
                 offsetX = savedOffsetX,
-                offsetY = savedOffsetY)
+                offsetY = savedOffsetY,
+                soundOnPhone = settings.getBoolean("sound_on_phone", true))
         }
         // 边距、缩放与位移必须同时写入预览渲染器，否则投送画面里的值恒为默认（旧版 bug）。
         preview.setMargins(savedMargins[0], savedMargins[1], savedMargins[2], savedMargins[3])
@@ -233,6 +236,13 @@ class ProjectionService : Service() {
         if (source != null || output != null || bitrate !in BitrateOptions) return
         mutableState.update { it.copy(bitrate = bitrate) }
         settings.edit().putInt("bitrate", bitrate).apply()
+    }
+
+    /** 声音输出开关：开=由本 App 从手机播放 CarLife 音频；关=保持默认（不接管）。下次连接生效。 */
+    internal fun setSoundOnPhone(enabled: Boolean) {
+        mutableState.update { it.copy(soundOnPhone = enabled) }
+        settings.edit().putBoolean("sound_on_phone", enabled).apply()
+        record(if (enabled) "声音输出：手机播放（已开启）" else "声音输出：默认（已关闭手机播放）")
     }
 
     /** 设置 Car+ 画面四边边距（0–400 像素）。即使正在投屏也可实时调整。 */
@@ -585,6 +595,10 @@ class ProjectionService : Service() {
 
     private inner class CarLifeSession(fps: Int, vendorMode: Int) : CarLifeLink.Callback, H264Decoder.Listener {
         val link = CarLifeLink(this, InstrumentOutput.WIDTH, InstrumentOutput.HEIGHT, fps, vendorMode)
+        // 声音输出开关：开时接管 MEDIA/TTS 音频从手机播放；关时不创建播放器，保持默认行为。
+        private val soundOnPhone = state.value.soundOnPhone
+        private val mediaAudio = if (soundOnPhone) CarLifeAudio(null, navigation = false) else null
+        private val navigationAudio = if (soundOnPhone) CarLifeAudio(null, navigation = true) else null
         private val surfaceDecoder = SurfaceAvcDecoder(main)
         private var instrumentDecoder: H264Decoder? = null
         private var instrumentWaitingForKey = false
@@ -640,6 +654,24 @@ class ProjectionService : Service() {
                 report()
             } catch (error: Exception) {
                 dispatch { finishSource(this, "CarLife 视频格式异常 · " + error.message) }
+            }
+        }
+
+        // ---- 声音输出：由手机播放 CarLife MEDIA/TTS 音频 ----
+        override fun onAudioFormat(navigation: Boolean, rate: Int, channels: Int, format: Int) {
+            if (!soundOnPhone) return
+            (if (navigation) navigationAudio else mediaAudio)?.configure(rate, channels, format)
+        }
+
+        override fun onAudioFrame(navigation: Boolean, data: ByteArray, aac: Boolean) {
+            if (!soundOnPhone) return
+            (if (navigation) navigationAudio else mediaAudio)?.accept(data, aac)
+        }
+
+        override fun onAudioStopped(navigation: Boolean, pause: Boolean) {
+            if (!soundOnPhone) return
+            (if (navigation) navigationAudio else mediaAudio)?.let { audio ->
+                if (pause) audio.pause() else audio.reset()
             }
         }
 
@@ -736,6 +768,8 @@ class ProjectionService : Service() {
         fun close() {
             closed = true
             link.stop()
+            mediaAudio?.close()
+            navigationAudio?.close()
             surfaceDecoder.closeCodec()
             instrumentDecoder?.release()
             instrumentDecoder = null
