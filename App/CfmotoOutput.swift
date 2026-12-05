@@ -206,10 +206,8 @@ final class CfmotoOutput {
                         }
                     } catch {
                         if active {
-                            if profile.discoversEasyConn {
-                                onLog("\(profile.label)输出失败：\(error.localizedDescription)")
-                                break
-                            }
+                            // 450CLC 圆屏（discoversEasyConn）此前失败即 break、不再重连，
+                            // 一旦被仪表 reset 就彻底停止。现统一走下方重连逻辑（带 3 分钟上限）。
                             let now = ProcessInfo.processInfo.systemUptime
                             if disconnectedSince == nil { disconnectedSince = now }
                             if let since = disconnectedSince, now - since >= maxReconnectDuration {

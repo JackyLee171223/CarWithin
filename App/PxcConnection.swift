@@ -249,9 +249,27 @@ final class PxcConnection: @unchecked Sendable {
             try checkSerialNumber(socket, request)
         case Command.heartbeat:
             try reply(socket, request.command, payload: Data())
+        case 0x10450:
+            // 春风/极核时间同步：回带当前时间与时区的 JSON，否则仪表认为会话不同步。
+            let now = Date()
+            let zone = TimeZone.current
+            let body: [String: Any] = [
+                "time": Int64(now.timeIntervalSince1970 * 1000),
+                "currentTime": Int64(now.timeIntervalSince1970 * 1000) + Int64(zone.secondsFromGMT(for: now) * 1000),
+                "currentTimeZone": zone.identifier,
+            ]
+            try reply(socket, request.command, payload: try TailingProtocol.json(body))
         default:
-            log(String(format: "\(dashboard) 控制通道未命名命令 0x%08x（%d 字节）",
-                       request.command, request.payload.count))
+            // 春风/极核通知类命令（对齐安卓实机版与 iPhone 原版 TailingProtocol.zeehoExtensionReply）：
+            // MotoPlay 要求回一个保留 identifier 的空 ack（命令码 +1），否则仪表一直等确认，
+            // 约 10 秒后主动 reset TCP10920 视频链路，表现为投屏几秒后断开。
+            if [0x10470, 0x104a0, 0x103b0, 0x103a0, 0x10020].contains(request.command) {
+                try socket.write(TailingProtocol.control(request.command + 1, identifier: request.identifier))
+                log(String(format: "\(dashboard) 会话通知 0x%08x 已回 0x%08x 确认", request.command, request.command + 1))
+            } else {
+                log(String(format: "\(dashboard) 控制通道未命名命令 0x%08x（%d 字节）",
+                           request.command, request.payload.count))
+            }
         }
     }
 
