@@ -2528,9 +2528,6 @@ extension ReceiverViewController {
             .externalLink(CWL("GitHub 项目"), icon: ("chevron.left.forwardslash.chevron.right", .systemIndigo)) {
                 UIApplication.shared.open(Self.projectURL)
             },
-            .action(CWL("检查更新"), icon: ("arrow.clockwise.circle.fill", .systemBlue), detail: { [unowned self] in
-                self.checkingForUpdates ? CWL("检查中…") : nil
-            }) { [unowned self] in self.checkForUpdates() },
             .action(CWL("版本记录"), icon: ("clock.arrow.circlepath", .systemPurple)) { [unowned self] in
                 self.showVersionHistory()
             },
@@ -2585,6 +2582,8 @@ extension ReceiverViewController {
     }
 
     private func checkForUpdates(manual: Bool = true) {
+        // 本发行版为独立修改版，禁用检测更新，避免提示更新到上游原项目 App。
+        return
         guard UIApplication.shared.applicationState == .active, !checkingForUpdates else { return }
         if !manual {
             guard canAutomaticallyCheckUpdates, AppUpdatePolicy().shouldCheck() else { return }

@@ -43,3 +43,8 @@ reference/
 *.bak.*
 *.bak_*_2026*
 *.orig
+
+# Local release artifacts (built locally, distributed via Releases)
+*.apk
+*.idsig
+apk/

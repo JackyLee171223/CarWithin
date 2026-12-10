@@ -88,6 +88,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -101,6 +102,7 @@ class MainActivity : ComponentActivity() {
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             projection = (binder as ProjectionService.LocalBinder).service
+            projection?.maybeAutoStart()
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
@@ -108,8 +110,10 @@ class MainActivity : ComponentActivity() {
         }
     }
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (hasWifiPermission()) projection?.scan()
-        else projection?.record("请授予附近 Wi-Fi 设备或精确位置权限，然后重新扫描")
+        if (hasWifiPermission()) {
+            projection?.scan()
+            projection?.maybeAutoStart()
+        } else projection?.record("请授予附近 Wi-Fi 设备或精确位置权限，然后重新扫描")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -286,6 +290,13 @@ class MainActivity : ComponentActivity() {
                                     Rule()
                                     Setting(Icons.Outlined.Settings, Indigo, "Car+ 画面调节",
                                         "缩放 ${state.zoom}%") { page = Page.MARGINS }
+                                    Rule()
+                                    Setting(Icons.Outlined.Refresh, Indigo, "自动连接",
+                                        if (state.autoConnect) "开 · 启动后 1 分钟内自动连" else "关",
+                                        trailing = {
+                                            Switch(checked = state.autoConnect,
+                                                onCheckedChange = { service?.setAutoConnect(it) })
+                                        })
                                 }
                                 Group("投屏") {
                                     Text(state.output, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
@@ -633,8 +644,10 @@ private fun Setting(
             Icon(icon, contentDescription = null, tint = UiColor.White, modifier = Modifier.size(22.dp))
         }
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1, softWrap = false,
             color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
         if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall,
+            maxLines = 1, softWrap = false,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (trailing != null) trailing()
         else if (onClick != null && enabled) Icon(

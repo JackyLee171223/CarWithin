@@ -48,9 +48,15 @@ final class PxcConnection: @unchecked Sendable {
     private let dashboard: String
     private let identityProvider: () throws -> TailingIdentity
     private let log: (String) -> Void
+    /// 上游 xmz28/CarWithin 针对 CRCP 固件（如 450CLC 圆屏）的断连修复：
+    /// 该固件自己不发控制心跳，10922 控制通道静默约 7 秒仪表就 reset 整个会话（errno 54）。
+    /// 开启后在本机选定的 10922 通道上主动每 2 秒发 0x70000000 心跳保活。
+    private let sendsControlHeartbeat: Bool
+    private let heartbeatInterval: TimeInterval
 
     private let condition = NSCondition()
     private var resources: [TailingSocket] = []
+    private var heartbeatTimers: [ObjectIdentifier: DispatchSourceTimer] = [:]
     private var closed = false
     private var failure: Error?
     private var identity: TailingIdentity?
@@ -65,8 +71,12 @@ final class PxcConnection: @unchecked Sendable {
     init(localIP: String, targetIP: String, phone: TailingPhoneInfo, dashboard: String,
          identityProvider: @escaping () throws -> TailingIdentity = TailingIdentity.load,
          discoversEasyConn: Bool = false,
+         sendsControlHeartbeat: Bool = false,
+         heartbeatInterval: TimeInterval = 2.0,
          log: @escaping (String) -> Void) {
         self.discoversEasyConn = discoversEasyConn
+        self.sendsControlHeartbeat = sendsControlHeartbeat
+        self.heartbeatInterval = heartbeatInterval
         self.localIP = localIP
         self.targetIP = targetIP
         self.phone = phone
@@ -203,8 +213,13 @@ final class PxcConnection: @unchecked Sendable {
     }
 
     private func serve(_ socket: TailingSocket, port: UInt16) {
+        // 控制通道退出时取消该 socket 的心跳定时器。
+        defer { if port == Port.control { stopHeartbeat(for: socket) } }
         do {
             if port == Port.control {
+                // CRCP 固件（450CLC 圆屏）不主动发控制心跳，10922 静默约 7 秒仪表就 reset 整个会话。
+                // 在连接建立的第一时间就启动 0x70000000 心跳（2 秒一次），覆盖握手与推帧全程。
+                if sendsControlHeartbeat { startControlHeartbeat(socket, label: "CAR_CTRL") }
                 var readingHeader = true
                 while true {
                     let request = try TailingProtocol.readControl { count in
@@ -248,7 +263,12 @@ final class PxcConnection: @unchecked Sendable {
         case Command.checkSN:
             try checkSerialNumber(socket, request)
         case Command.heartbeat:
+            // 仪表主动心跳（部分固件会发）：回 0x70000001 确认。
             try reply(socket, request.command, payload: Data())
+        case 0x70000001: // 本机主动心跳 0x70000000 的回执，静默忽略避免刷屏。
+            break
+        case 0x201c1: // SN 校验结果回执，静默忽略。
+            break
         case 0x10450:
             // 春风/极核时间同步：回带当前时间与时区的 JSON，否则仪表认为会话不同步。
             let now = Date()
@@ -426,6 +446,59 @@ final class PxcConnection: @unchecked Sendable {
 
     private var isClosed: Bool { condition.lock(); defer { condition.unlock() }; return closed }
 
+    // MARK: - 控制通道主动心跳（上游 CRCP 断连修复）
+
+    /// 在 10922 控制通道主动发 0x70000000，避免 CRCP 固件因静默约 7 秒复位整个会话。
+    /// 复用上游 xmz28/CarWithin 的实现：定时写、失败即 fail 触发重连、每 socket 去重。
+    private func startControlHeartbeat(_ socket: TailingSocket, label: String) {
+        let interval = max(0.05, heartbeatInterval)
+        let key = ObjectIdentifier(socket)
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "CarWithin.pxc.heartbeat.\(label)"))
+        timer.schedule(deadline: .now() + interval, repeating: interval)
+        var beats = 0
+        timer.setEventHandler { [weak self, weak socket] in
+            guard let self, let socket else { return }
+            do {
+                try socket.write(TailingProtocol.control(Command.heartbeat), timeout: min(5, max(1.5, interval * 2)))
+                beats += 1
+                if beats == 1 || beats % 30 == 0 {
+                    self.log("\(self.dashboard) → \(label) 心跳 #\(beats)")
+                }
+            } catch {
+                self.stopHeartbeat(for: socket)
+                guard !self.isClosed else { return }
+                self.log("\(self.dashboard) \(label) 心跳发送失败：\(error.localizedDescription)")
+                self.fail(TailingError.channel("发送\(label)保活心跳", error))
+            }
+        }
+        condition.lock()
+        let shouldStart = !closed && heartbeatTimers[key] == nil
+        if shouldStart { heartbeatTimers[key] = timer }
+        condition.unlock()
+        // 先 resume 再 cancel，避免释放未激活的 dispatch source。
+        timer.resume()
+        if shouldStart {
+            log("\(dashboard) 已启动 \(label) 主动心跳（0x70000000，间隔 \(String(format: "%.1f", interval))s）")
+        } else {
+            timer.cancel()
+        }
+    }
+
+    private func stopHeartbeat(for socket: TailingSocket) {
+        condition.lock()
+        let timer = heartbeatTimers.removeValue(forKey: ObjectIdentifier(socket))
+        condition.unlock()
+        timer?.cancel()
+    }
+
+    private func stopAllHeartbeats() {
+        condition.lock()
+        let timers = heartbeatTimers
+        heartbeatTimers.removeAll()
+        condition.unlock()
+        timers.values.forEach { $0.cancel() }
+    }
+
     func checkHealth() throws {
         condition.lock()
         defer { condition.unlock() }
@@ -466,6 +539,7 @@ final class PxcConnection: @unchecked Sendable {
         resources.removeAll()
         condition.broadcast()
         condition.unlock()
+        stopAllHeartbeats()
         sockets.forEach { $0.close() }
     }
 }

@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
 import android.net.wifi.p2p.WifiP2pDevice
@@ -65,6 +67,8 @@ internal data class ProjectionState(
     // Car+ 画面位移（-100–100，正值=画面往右/往下移动）。
     val offsetX: Int = 0,
     val offsetY: Int = 0,
+    // 自动连接：开启后 App 启动自动开 CarLife、扫描并连接仪表（60 秒窗口）。
+    val autoConnect: Boolean = false,
 )
 
 class ProjectionService : Service() {
@@ -93,6 +97,14 @@ class ProjectionService : Service() {
     // 仅 CarLife 自动投屏会话允许断线重连；测试图、用户主动停止均不重连。
     private var reconnectEnabled = false
     private val settings by lazy { getSharedPreferences("projection", MODE_PRIVATE) }
+    // 自动连接：本次冷启动是否已触发、1 分钟省电窗口是否已过期。
+    private var autoStartDone = false
+    private var autoConnectDeadline = 0L
+    private val autoConnectTimeout = Runnable {
+        if (SystemClock.elapsedRealtime() >= autoConnectDeadline && autoConnectDeadline > 0) {
+            record("自动连接：1 分钟未连上仪表，已停止自动尝试（省电）")
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -114,7 +126,8 @@ class ProjectionService : Service() {
                 marginBottom = savedMargins[3],
                 zoom = savedZoom,
                 offsetX = savedOffsetX,
-                offsetY = savedOffsetY)
+                offsetY = savedOffsetY,
+                autoConnect = settings.getBoolean("auto_connect", false))
         }
         // 边距、缩放与位移必须同时写入预览渲染器，否则投送画面里的值恒为默认（旧版 bug）。
         preview.setMargins(savedMargins[0], savedMargins[1], savedMargins[2], savedMargins[3])
@@ -138,7 +151,10 @@ class ProjectionService : Service() {
                 + "（" + Build.MANUFACTURER + " / " + Build.BRAND + "）" + CarPlusLauncher.describe(this))
         p2p = P2pController(this, object : P2pController.Listener {
             override fun log(message: String) = record(message)
-            override fun peers(peers: List<WifiP2pDevice>) = mutableState.update { it.copy(peers = peers) }
+            override fun peers(peers: List<WifiP2pDevice>) {
+                mutableState.update { it.copy(peers = peers) }
+                maybeAutoConnect(peers)
+            }
             override fun route(next: P2pController.Route?) {
                 if (next != route) {
                     stopOutput()
@@ -177,6 +193,62 @@ class ProjectionService : Service() {
     }
 
     internal fun scan() = p2p.scan()
+
+    private fun hasNearbyPermission(): Boolean {
+        val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES
+        else Manifest.permission.ACCESS_FINE_LOCATION
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /** 设置自动连接开关（持久化）。开启时若当前空闲，立即启动一次自动流程。 */
+    internal fun setAutoConnect(enabled: Boolean) {
+        mutableState.update { it.copy(autoConnect = enabled) }
+        settings.edit().putBoolean("auto_connect", enabled).apply()
+        record("自动连接已" + if (enabled) "开启" else "关闭")
+        if (enabled && !state.value.carLifeRunning && route == null && !autoStartDone) {
+            maybeAutoStart()
+        }
+    }
+
+    /**
+     * 冷启动自动连接入口：由 MainActivity 在服务绑定后调用一次。
+     * 开启开关时自动拉起本机 CarLife + 厂商车联 App、扫描仪表，并开启 1 分钟省电窗口。
+     */
+    internal fun maybeAutoStart() {
+        if (!state.value.autoConnect || autoStartDone) return
+        autoStartDone = true
+        autoConnectDeadline = SystemClock.elapsedRealtime() + 60_000L
+        main.postDelayed(autoConnectTimeout, 60_000L)
+        record("自动连接：正在自动开启 CarLife、扫描并连接仪表（1 分钟内）")
+        if (!state.value.carLifeRunning && source == null) {
+            startCarLife(withInstrument = true, canReconnect = hasNearbyPermission())
+            launchVendorApp()
+        }
+        if (hasNearbyPermission()) scan()
+        else record("自动连接：缺少附近 Wi-Fi / 定位权限，请在设置授予")
+    }
+
+    /** 扫描到设备时自动挑选仪表连接：优先上次连过的那台，否则第一台符合当前车型的。 */
+    private fun maybeAutoConnect(peers: List<WifiP2pDevice>) {
+        if (!state.value.autoConnect) return
+        if (autoConnectDeadline <= 0 || SystemClock.elapsedRealtime() >= autoConnectDeadline) return
+        if (route != null || state.value.connecting || !state.value.carLifeRunning) return
+        val model = state.value.model
+        val candidates = peers.filter { model.matches(it.deviceName) }
+        if (candidates.isEmpty()) return
+        val key = model.name
+        val lastName = settings.getString("target_name_" + key, null)
+        val lastMac = settings.getString("target_mac_" + key, null)
+        val chosen = candidates.firstOrNull { d ->
+            !lastMac.isNullOrBlank() && d.deviceAddress.equals(lastMac, ignoreCase = true)
+                    || !lastName.isNullOrBlank() && d.deviceName == lastName
+        } ?: candidates.first()
+        val isLast = !lastMac.isNullOrBlank() && chosen.deviceAddress.equals(lastMac, ignoreCase = true)
+        record("自动连接：发现仪表 " + (chosen.deviceName ?: "?") + (if (isLast) "（上次连接）" else "") + "，正在连接")
+        runCatching { Target(chosen.deviceName.orEmpty(), chosen.deviceAddress.orEmpty()) }
+            .onSuccess { p2p.connect(it, false) }
+            .onFailure { record("自动连接：仪表信息不完整，跳过") }
+    }
 
     internal fun selectModel(model: InstrumentModel) {
         if (state.value.connecting || route != null) return

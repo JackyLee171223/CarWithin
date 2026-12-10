@@ -19,6 +19,9 @@ struct CfmotoProfile: Equatable {
     let label: String
 
     var discoversEasyConn = false
+    /// CRCP 固件（450CLC 圆屏）不主动发控制心跳，10922 静默约 7 秒仪表就 reset 会话（errno 54）。
+    /// 仅对该固件开启本机主动心跳（对齐上游 xmz28/CarWithin 断连修复）；5 寸/6.2 寸 CFDL16 固件保持关闭。
+    var needsControlHeartbeat = false
     /// 非 nil 时启用圆屏画面调节（四边边距/缩放/位移），nil 时沿用原有等比居中算法。
     /// 仅春风 450CL-C 3.5 寸圆屏使用。
     var frameAdjust: FrameAdjust? = nil
@@ -29,7 +32,8 @@ struct CfmotoProfile: Equatable {
     /// H.264 over PXC(10920/10921/10922)，25 FPS / 2.5 Mbit/s，启用圆屏画面调节。
     static var round35: CfmotoProfile {
         CfmotoProfile(width: 720, height: 720, fps: 25, bitrate: 2_500_000,
-                      label: "春风 450CL-C 圆屏", discoversEasyConn: true, frameAdjust: .load())
+                      label: "春风 450CL-C 圆屏", discoversEasyConn: true,
+                      needsControlHeartbeat: true, frameAdjust: .load())
     }
 
     var encodeWidth: Int { width - width % 2 }
@@ -147,7 +151,10 @@ final class CfmotoOutput {
                 let maxReconnectDuration: TimeInterval = 180
                 while active {
                     let conn = PxcConnection(localIP: localAddress, targetIP: targetAddress,
-                                             phone: phone, dashboard: profile.label, discoversEasyConn: profile.discoversEasyConn, log: onLog)
+                                             phone: phone, dashboard: profile.label,
+                                             discoversEasyConn: profile.discoversEasyConn,
+                                             sendsControlHeartbeat: profile.needsControlHeartbeat,
+                                             log: onLog)
                     guard installConnection(conn) else { break }
                     do {
                         try conn.start()
@@ -156,10 +163,11 @@ final class CfmotoOutput {
                         queue.sync {
                             encodeWidth = size.width
                             encodeHeight = size.height
-                            // 极核逻辑：用仪表报的 fps，码率按 2.5 Mbit/s @25 FPS 线性换算。
-                            // 例：仪表报 25 → 2.5 Mbit/s，报 30 → 3.0 Mbit/s。
-                            effectiveFps = profile == .fiveInch ? size.fps : profile.fps
-                            effectiveBitrate = profile == .fiveInch ? CfmotoProfile.bitrate(for: size.fps) : profile.bitrate
+                            // 对齐 Android 实机版：所有 PXC 档位都跟随仪表协商帧率（450CLC 实车报 30），
+                            // 码率以本档位基准帧率/码率线性换算（450CLC 2.5M@25 → 30fps 时 3.0Mbit/s）。
+                            // 此前 450CLC 固定 25FPS/2.5M，与仪表期望的 30FPS 节奏不符，仪表约 6 秒后 reset 链路。
+                            effectiveFps = size.fps > 0 ? size.fps : profile.fps
+                            effectiveBitrate = profile.bitrate * effectiveFps / max(1, profile.fps)
                             encoder?.invalidate()
                             encoder = nil
                             lastKeyframe = -.infinity
@@ -168,6 +176,10 @@ final class CfmotoOutput {
                         report("仪表已连接，等待 CarPlay 画面…")
                         var first = true
                         var nextFrame = ProcessInfo.processInfo.systemUptime
+                        // 对齐 Android 实机版 MirrorSession：每 0.5 秒强制请求一个 IDR 关键帧。
+                        // 仪表解码器依赖周期性关键帧刷新参考系，只靠编码器 1 秒兜底 + 首帧 IDR，
+                        // 仪表约 6 秒（120 帧）后因长时间无关键帧而失步，主动 reset TCP10920/10922（errno 54）。
+                        var nextSync = nextFrame + 0.5
                         while active {
                             try conn.checkHealth()
                             let ready = queue.sync { latest != nil }
@@ -175,11 +187,14 @@ final class CfmotoOutput {
                             let remaining = nextFrame - ProcessInfo.processInfo.systemUptime
                             if remaining > 0 { Thread.sleep(forTimeInterval: min(remaining, 0.04)); continue }
                             try conn.waitForH264Request()
-                            nextFrame = ProcessInfo.processInfo.systemUptime + 1.0 / Double(effectiveFps)
+                            let sentAt = ProcessInfo.processInfo.systemUptime
+                            nextFrame = sentAt + 1.0 / Double(effectiveFps)
                             guard active else { break }
+                            let forceKeyframe = first || sentAt >= nextSync
+                            if forceKeyframe { nextSync = sentAt + 0.5 }
                             let result = queue.sync { () -> H264EncodedFrame? in
                                 guard active, let image = latest else { return nil }
-                                return encode(image, at: ProcessInfo.processInfo.systemUptime, forceKeyframe: first)
+                                return encode(image, at: sentAt, forceKeyframe: forceKeyframe)
                             }
                             guard let result else {
                                 // 仪表已经拉帧，这里保留请求，最多等 3 秒以容忍锁屏重建期间的编码恢复与关键帧到达。
@@ -391,7 +406,6 @@ final class CfmotoOutput {
 
         private func fittedImage(_ image: CVPixelBuffer) throws -> CVPixelBuffer {
             let width = encodeWidth, height = encodeHeight
-            if CVPixelBufferGetWidth(image) == width, CVPixelBufferGetHeight(image) == height { return image }
             let buffer: CVPixelBuffer
             if let existing = scaledBuffer, scaledBufferSize == (width, height) {
                 buffer = existing
@@ -409,10 +423,16 @@ final class CfmotoOutput {
             let source = CIImage(cvPixelBuffer: image)
             let bounds = CGRect(x: 0, y: 0, width: width, height: height)
             // 450CL-C 圆屏：按四边边距 + 缩放 + 位移合成（与 Android 所见即所得一致）。
-            if let adjust = profile.frameAdjust {
-                adjust.render(source, into: buffer, width: width, height: height, compositor: compositor)
+            // 两处关键修复（此前调节「完全没反应」的根因）：
+            //  ① 移除「源尺寸==编码尺寸就直接 return image」的短路——450CLC 的 CarPlay 源
+           //     恰好可能等于协商后的编码尺寸，一短路就永远跳过调节合成。
+            //  ② 每帧从 UserDefaults 重读最新 FrameAdjust，而不是用 start() 时 profile 里的快照：
+            //     这样投屏过程中调滑块、或仅重连仪表（同一实例不重新 start）都能立即生效。
+            if profile.frameAdjust != nil {
+                FrameAdjust.load().render(source, into: buffer, width: width, height: height, compositor: compositor)
                 return buffer
             }
+            if CVPixelBufferGetWidth(image) == width, CVPixelBufferGetHeight(image) == height { return image }
             let scale = min(CGFloat(width) / source.extent.width, CGFloat(height) / source.extent.height)
             let scaled = source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             let positioned = scaled.transformed(by: CGAffineTransform(
