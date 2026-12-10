@@ -53,6 +53,11 @@ final class NativeReceiver {
     private var displaySize: (width: Int, height: Int)?
     private var nightMode: Bool?
     private var generation = UUID()
+    /// Siri 导航等会把音频路由在 A2DP/HFP 间反复切换，系统随之把尚在监听的 NWListener
+    /// 判为 DefunctConnection(-65569)。这是可恢复的接口抖动，不应触发 fail() 拆掉整个
+    /// 会话（那会连带停掉春风仪表投屏链路）。这里只重建监听器，并限次+退避防止刷屏。
+    private var listenerRebuilds = 0
+    private static let maxListenerRebuilds = 12
     private var airPlayIdentity: AirPlayCredentials?
     private let videoOutput = VideoOutputServer()
     private let carLife = CarLifeOutput()
@@ -105,6 +110,7 @@ final class NativeReceiver {
         queue.async { [weak self] in
             guard let self else { return }
             self.stopOnQueue()
+            self.listenerRebuilds = 0
             self.videoOutput.onLog = { [weak self] in self?.log($0) }
             self.videoOutput.onAirPlayReady = { [weak self] id in
                 DispatchQueue.main.async { [weak self] in self?.onAirPlayReady?(id) }
@@ -257,6 +263,7 @@ final class NativeReceiver {
                 switch state {
                 case .ready:
                     guard let actualPort = candidate.port?.rawValue else { self.fail(CWL("监听器未获得端口")); return }
+                    self.listenerRebuilds = 0
                     self.log(CWL("原生 RTSP 监听器已在端口 {1} 就绪", [String(describing: actualPort)]))
                     let advertiseDiscovery = self.airPlayIdentity != nil
                     DispatchQueue.main.async { [weak self] in
@@ -276,7 +283,15 @@ final class NativeReceiver {
                         self.log(CWL("端口 {1} 已被占用，正在申请可用端口", [String(describing: port!)]))
                         candidate.cancel(); self.listener = nil
                         self.listen(configuration: configuration, identity: identity, port: nil, onReady: onReady)
-                    } else { self.fail(CWL("监听器失败：{1}", [String(describing: error.localizedDescription)])) }
+                    } else {
+                        let description = String(describing: error.localizedDescription)
+                        // Siri 导航切音频路由会把 NWListener 判为 DefunctConnection。原地重建，
+                        // 不要 fail()——否则 onFailure→stop() 会连带拆除春风投屏链路。
+                        if description.contains("DefunctConnection") {
+                            self.rebuildListenerAfterRouteChange(configuration: configuration, identity: identity,
+                                                                 port: port, onReady: onReady)
+                        } else { self.fail(CWL("监听器失败：{1}", [description])) }
+                    }
                 default: break
                 }
             }
@@ -308,6 +323,26 @@ final class NativeReceiver {
                 listen(configuration: configuration, identity: identity, port: nil, onReady: onReady)
             } else { fail(CWL("无法创建监听器：{1}", [String(describing: error.localizedDescription)])) }
         } catch { fail(CWL("无法创建监听器：{1}", [String(describing: error)])) }
+    }
+    /// 音频路由切换（Siri 导航）导致监听器失效时，仅重建监听器本身，不触碰投屏链路。
+    /// 带指数退避 + 次数上限：路由稳定后一次成功即恢复，异常持续时退回 fail() 由上层处理。
+    private func rebuildListenerAfterRouteChange(configuration: ReceiverConfiguration, identity: AccessoryIdentity,
+                                                  port: UInt16?, onReady: ((UInt16) -> Void)?) {
+        listenerRebuilds += 1
+        guard listenerRebuilds <= Self.maxListenerRebuilds else {
+            fail(CWL("音频路由切换后监听器连续重建 {1} 次仍失败", [String(describing: listenerRebuilds)]))
+            return
+        }
+        let attempt = listenerRebuilds
+        let generation = self.generation
+        log(CWL("音频路由切换导致监听器失效，正在原地重建（第 {1} 次），投屏链路保持", [String(describing: attempt)]))
+        listener?.cancel(); listener = nil
+        let delay = min(0.25 * Double(attempt), 2.0)
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            // 期间若上层 stop() 换了 generation，说明会话已停，放弃这次重建。
+            guard let self, self.generation == generation else { return }
+            self.listen(configuration: configuration, identity: identity, port: port, onReady: onReady)
+        }
     }
     private func fail(_ message: String) {
         log(message); stopOnQueue()
