@@ -6,8 +6,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.content.pm.ActivityInfo
+import android.graphics.SurfaceTexture
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.TextureView
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
@@ -22,7 +25,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -36,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +86,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
@@ -128,6 +136,16 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Interface() {
         var page by rememberSaveable { mutableStateOf(Page.HOME) }
+        // 预览横屏由「横屏」按钮显式切换，不强制、不依赖物理旋转。
+        // configChanges 已声明，切换方向不重建 Activity，投屏与触控链路保持连续。
+        var previewLandscape by rememberSaveable { mutableStateOf(false) }
+        DisposableEffect(page == Page.FULLSCREEN, previewLandscape) {
+            requestedOrientation = if (page == Page.FULLSCREEN && previewLandscape)
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            onDispose { }
+        }
         fun depth(destination: Page) = when (destination) {
             Page.HOME -> 0
             Page.SETTINGS, Page.FULLSCREEN -> 1
@@ -144,14 +162,64 @@ class MainActivity : ComponentActivity() {
         }
         BackHandler(page != Page.HOME) { back() }
         if (page == Page.FULLSCREEN && service != null) {
-            Box(Modifier.fillMaxSize().background(UiColor(0xFF030819))) {
-                AndroidView(
-                    modifier = Modifier.align(Alignment.Center).fillMaxWidth()
-                        .aspectRatio(state.width.toFloat() / state.height),
-                    factory = { PreviewView(it, service) },
-                )
-                TextButton(onClick = { back() }, modifier = Modifier.align(Alignment.TopStart).statusBarsPadding()) {
-                    Text("‹ 完成", color = UiColor.White)
+            BoxWithConstraints(Modifier.fillMaxSize().background(UiColor(0xFF030819))) {
+                // aspect 取解码器实时帧宽高比，改分辨率会自动跟着变、等比缩放，绝不拉伸变形。
+                val aspect = (state.width.toFloat() / state.height.coerceAtLeast(1).toFloat())
+                    .coerceIn(0.3f, 4f)
+                val btnShape = RoundedCornerShape(12.dp)
+                if (!previewLandscape) {
+                    // 竖屏：画面铺满宽度居中，底部横排「横屏 / 退出」。
+                    Box(Modifier.fillMaxSize()) {
+                        AndroidView(
+                            modifier = Modifier.align(Alignment.Center).fillMaxWidth()
+                                .aspectRatio(aspect),
+                            factory = { PreviewView(it, service) },
+                        )
+                        Row(
+                            Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            Button(onClick = { previewLandscape = true }, shape = btnShape,
+                                modifier = Modifier.heightIn(min = 44.dp)) { Text("横屏") }
+                            Button(onClick = { back() }, shape = btnShape,
+                                modifier = Modifier.heightIn(min = 44.dp)) { Text("退出") }
+                        }
+                    }
+                } else {
+                    // 横屏：画面在整屏正中、按原始比例等比放大到最大；按钮贴右侧留白区，
+                    // 画面两侧各预留按钮宽度，保证居中后也不压到右侧按钮，点按钮不误触画面。
+                    val pad = 12.dp
+                    val btnW = 88.dp
+                    val gap = 16.dp
+                    val availW = maxWidth - pad * 2 - (btnW + gap) * 2
+                    val availH = maxHeight - pad * 2
+                    var vw = availW
+                    var vh = vw / aspect
+                    if (vh > availH) {
+                        vh = availH
+                        vw = vh * aspect
+                    }
+                    Box(Modifier.fillMaxSize().padding(pad)) {
+                        AndroidView(
+                            modifier = Modifier.align(Alignment.Center).size(vw, vh),
+                            factory = { PreviewView(it, service) },
+                        )
+                        Column(
+                            Modifier.align(Alignment.CenterEnd).width(btnW),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Button(onClick = { previewLandscape = false }, shape = btnShape,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
+                                Text("竖屏")
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Button(onClick = { back() }, shape = btnShape,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
+                                Text("退出")
+                            }
+                        }
+                    }
                 }
             }
         } else {
@@ -337,15 +405,46 @@ class MainActivity : ComponentActivity() {
                                     Setting(Icons.Outlined.Info, Blue, "关于", BuildConfig.VERSION_NAME) { page = Page.ABOUT }
                                 }
                                 Group("日志") {
-                                    if (service != null) Setting(Icons.AutoMirrored.Outlined.List, Indigo, "一键复制日志", "复制完整日志",
-                                        trailing = { Icon(Icons.Outlined.Share, contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp)) }) { copyLogs(service) }
+                                    if (service != null) Row(
+                                        Modifier.fillMaxWidth().heightIn(min = 62.dp)
+                                            .padding(horizontal = 16.dp, vertical = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        // 左：点击复制日志
+                                        Row(
+                                            Modifier.weight(1f).clickable { copyLogs(service) },
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                        ) {
+                                            Box(Modifier.size(36.dp).background(Indigo, RoundedCornerShape(10.dp)),
+                                                contentAlignment = Alignment.Center) {
+                                                Icon(Icons.AutoMirrored.Outlined.List, contentDescription = null,
+                                                    tint = UiColor.White, modifier = Modifier.size(22.dp))
+                                            }
+                                            Text("点击复制日志", style = MaterialTheme.typography.bodyMedium,
+                                                maxLines = 1, softWrap = false)
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        // 右：一键分享日志（txt）
+                                        Row(
+                                            Modifier.clickable { shareLogs(service) }
+                                                .background(MaterialTheme.colorScheme.surfaceVariant,
+                                                    RoundedCornerShape(10.dp))
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(Icons.Outlined.Share, contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp))
+                                            Text("一键分享日志", style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 1, softWrap = false,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
                                     Rule()
-                                    if (service != null) Setting(Icons.Outlined.Close, Red, "清空日志", "复现前先清空，日志更短",
-                                        trailing = { Icon(Icons.Outlined.Delete, contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp)) }) { clearLogs(service) }
+                                    if (service != null) Setting(Icons.Outlined.Close, Red, "清空日志", "清空后复现问题，日志更短",
+                                        trailing = {}) { clearLogs(service) }
                                     Rule()
                                     if (state.logs.isEmpty()) Text("暂无日志", Modifier.padding(16.dp))
                                     else state.logs.forEach { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
@@ -456,6 +555,33 @@ class MainActivity : ComponentActivity() {
             cm.setPrimaryClip(android.content.ClipData.newPlainText("CarWithin 日志", text))
             mainHandler.post {
                 android.widget.Toast.makeText(this, "日志已复制到剪贴板（${text.length} 字），可直接粘贴", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
+
+    /** 一键分享日志为 txt：后台抓取写文件，主线程用系统分享面板发出。 */
+    private fun shareLogs(service: ProjectionService) {
+        Thread {
+            val text = runCatching { service.collectLogs() }.getOrDefault("收集日志失败")
+            val dir = java.io.File(cacheDir, "logs").apply { mkdirs() }
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.getDefault())
+                .format(java.util.Date())
+            val file = java.io.File(dir, "CarWithin-日志-$stamp.txt")
+            runCatching { file.writeText(text, Charsets.UTF_8) }
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                this, "$packageName.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "CarWithin 诊断日志 $stamp")
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            mainHandler.post {
+                runCatching {
+                    startActivity(Intent.createChooser(intent, "分享 CarWithin 日志"))
+                }.onFailure {
+                    android.widget.Toast.makeText(this, "分享失败：${it.message}", android.widget.Toast.LENGTH_LONG).show()
+                }
             }
         }.start()
     }
@@ -705,42 +831,176 @@ private class MarginCanvasView(context: Context, private val service: Projection
 }
 
 private class PreviewView(context: Context, private val service: ProjectionService) :
-    SurfaceView(context), SurfaceHolder.Callback {
+    TextureView(context), TextureView.SurfaceTextureListener {
     private var surface: android.view.Surface? = null
     private var dragging = false
     private var lastX = 0f
     private var lastY = 0f
 
+    // 双指缩放状态机：单指走已验证的单点通道；第二指按下后整笔手势切到复合动作通道（0x68001）。
+    // 两条通道各维护一套指针状态，不能混用，故一旦 multiActive，主指的移动也走复合通道。
+    private var slot1Down = false          // 第二根手指是否按住
+    private var slot1X = 0f                // 第二根手指坐标（归一化，id1）
+    private var slot1Y = 0f
+    private var mainX = 0f                 // 主指实时坐标（归一化，id0）——双指 MOVE 每帧都要带
+    private var mainY = 0f
+    private var multiActive = false        // 本次手势是否走复合通道
+    private var pointerId1 = -1            // 主指 pointerId（id0）
+    private var pointerId2 = -1            // 第二指 pointerId（id1）
+
+    // 长按保活：手机端 Car+ 注入触摸后，长按靠 DOWN 与 UP 的时间差识别。
+    // 若按住期间长时间没有任何后续事件，部分手机端会把这次触摸当成一次瞬时点击而提前结束，
+    // 导致长按（如导航长按选点、图标拖动）识别不到。单指按住时每 250ms 补发一次同坐标 MOVE，
+    // 明确告诉手机端"手指仍按住"，直到抬手或取消才停。双指手势不需要、也不应发保活。
+    private val keepAlive = object : Runnable {
+        override fun run() {
+            if (dragging && !multiActive) {
+                service.touch(MotionEvent.ACTION_MOVE, lastX, lastY)
+                postDelayed(this, 250L)
+            }
+        }
+    }
+
+    private fun stopKeepAlive() = removeCallbacks(keepAlive)
+
+    // 复合动作（0x68001）：action 低字节为动作码，指针索引在高字节。
+    // 手机侧（CarLifeOutput.touch / OPPO Car+ 同款）每帧用本条消息的触点【整体替换】触点集合：
+    // field2/3 = 第一指(id0)、field4/5 = 第二指(id1)。所以每帧 MOVE 都必须把两指坐标一起带上，
+    // 只发一根会让双指永远建立不起来、坐标在两指间跳（缩放不生效且乱跑）。<0 的槽位不写该 field。
+    private fun touchAction(action: Int, x1: Float, y1: Float, x2: Float, y2: Float, ptrIndex: Int = 1): Boolean =
+        service.touchAction(action or (ptrIndex shl 8), x1, y1, x2, y2)
+
     init {
-        holder.addCallback(this)
+        surfaceTextureListener = this
+        isOpaque = true
         contentDescription = "CarLife 画面与触控区域"
     }
 
-    override fun surfaceCreated(holder: SurfaceHolder) {
-        surface = holder.surface
-        service.attachPreview(holder.surface)
+    override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+        surface = android.view.Surface(texture)
+        surface?.let(service::attachPreview)
     }
 
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+    override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
 
-    override fun surfaceDestroyed(holder: SurfaceHolder) {
+    override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
         cancelTouch()
         surface?.let(service::detachPreview)
         surface = null
+        return true
     }
+
+    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                dragging = send(event, MotionEvent.ACTION_DOWN)
-                if (dragging) parent.requestDisallowInterceptTouchEvent(true)
+                // 新手势开始：先清掉上一次可能异常中断残留的双指状态，
+                // 避免下一手势第一帧就被当作"仍在双指"而错乱。
+                slot1Down = false
+                multiActive = false
+                pointerId2 = -1
+                pointerId1 = event.getPointerId(0)
+                mainX = (event.getX(0) / width).coerceIn(0f, 1f)
+                mainY = (event.getY(0) / height).coerceIn(0f, 1f)
+                dragging = send(event, MotionEvent.ACTION_DOWN, 0)
+                if (dragging) {
+                    parent.requestDisallowInterceptTouchEvent(true)
+                    stopKeepAlive()
+                    postDelayed(keepAlive, 250L)
+                }
                 return dragging
             }
-            MotionEvent.ACTION_MOVE -> if (dragging) send(event, MotionEvent.ACTION_MOVE)
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                val idx = event.actionIndex
+                if (dragging && !slot1Down && idx >= 0) {
+                    pointerId2 = event.getPointerId(idx)
+                    slot1X = (event.getX(idx) / width).coerceIn(0f, 1f)
+                    slot1Y = (event.getY(idx) / height).coerceIn(0f, 1f)
+                    // 主指当前位置（第一条复合消息也要带齐两指坐标）。
+                    val i1 = event.findPointerIndex(pointerId1)
+                    if (i1 >= 0) {
+                        mainX = (event.getX(i1) / width).coerceIn(0f, 1f)
+                        mainY = (event.getY(i1) / height).coerceIn(0f, 1f)
+                    }
+                    slot1Down = true
+                    multiActive = true
+                    stopKeepAlive()  // 双指不走长按保活
+                    // 复合通道从 DOWN 起一整笔手势，比半路插入 POINTER_DOWN 更稳：
+                    // 先 DOWN（只带主指 id0、field4/5 空），再 POINTER_DOWN（两指坐标写全）。
+                    // 手机侧每帧用本条触点整体替换，所以真正建立两指的是第二条。
+                    touchAction(MotionEvent.ACTION_DOWN, mainX, mainY, 0f, 0f, ptrIndex = 0)
+                    touchAction(MotionEvent.ACTION_POINTER_DOWN, mainX, mainY, slot1X, slot1Y, ptrIndex = 1)
+                }
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!dragging) return false
+                if (multiActive) {
+                    // 双指：每帧把两指坐标写在同一条复合 MOVE 里，手机侧据此整体更新两点。
+                    val i1 = event.findPointerIndex(pointerId1)
+                    if (i1 >= 0) {
+                        mainX = (event.getX(i1) / width).coerceIn(0f, 1f)
+                        mainY = (event.getY(i1) / height).coerceIn(0f, 1f)
+                    }
+                    if (slot1Down) {
+                        val i2 = event.findPointerIndex(pointerId2)
+                        if (i2 >= 0) {
+                            slot1X = (event.getX(i2) / width).coerceIn(0f, 1f)
+                            slot1Y = (event.getY(i2) / height).coerceIn(0f, 1f)
+                        }
+                        touchAction(MotionEvent.ACTION_MOVE, mainX, mainY, slot1X, slot1Y, ptrIndex = 1)
+                    } else {
+                        touchAction(MotionEvent.ACTION_MOVE, mainX, mainY, 0f, 0f, ptrIndex = 0)
+                    }
+                } else if (dragging) {
+                    send(event, MotionEvent.ACTION_MOVE, 0)
+                }
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                val idx = event.actionIndex
+                if (slot1Down && idx >= 0 && event.getPointerId(idx) == pointerId2) {
+                    // 第二指(id1)抬起：contacts 下标=1。带齐两指坐标，手机侧 merge 后移除 id1。
+                    touchAction(MotionEvent.ACTION_POINTER_UP, mainX, mainY, slot1X, slot1Y, ptrIndex = 1)
+                    slot1Down = false
+                } else if (slot1Down && idx >= 0 && event.getPointerId(idx) == pointerId1) {
+                    // 主指(id0)先抬起：contacts 下标=0，第二指坐标放 field4/5。
+                    touchAction(MotionEvent.ACTION_POINTER_UP, mainX, mainY, slot1X, slot1Y, ptrIndex = 0)
+                    // 关键：把第二指提升为新的主指(id0)。否则 pointerId1 仍指向已抬起的手指，
+                    // 后续 MOVE 取不到坐标、mainX/mainY 停在旧值，会把一个停在旧位置的幽灵
+                    // id0 反复注入，手机侧整体替换后就成了偶发乱跳。提升后 slot1Down=false，
+                    // 后续 MOVE 走单指分支，只在 field2/3 带新主指坐标。
+                    pointerId1 = pointerId2
+                    mainX = slot1X
+                    mainY = slot1Y
+                    slot1Down = false
+                    // 关键：手机端此刻持有的是 id1（原第二指），而我们后续一律用 id0 发送。
+                    // 立即补发一条复合 MOVE（id0、field2/3=新主指坐标）把手机端触点重映射为 id0，
+                    // 否则最后那根手指抬起时，我们发 id0 的 UP、手机端却只有 id1 →
+                    // 匹配不上 → 跳过"移动到抬起点"那帧直接清空，表现为偶发跳一下。
+                    touchAction(MotionEvent.ACTION_MOVE, mainX, mainY, 0f, 0f, ptrIndex = 0)
+                }
+                return true
+            }
             MotionEvent.ACTION_UP -> {
                 if (!dragging) return false
-                send(event, MotionEvent.ACTION_UP)
-                dragging = false
+                stopKeepAlive()
+                val idx = event.actionIndex.coerceAtLeast(0)
+                if (multiActive) {
+                    // 收尾顺序固定：先 POINTER_UP（若第二指还按着），再 ACTION_UP。
+                    // UP 的 contacts：field2/3=抬起的主指(id0)，field4/5=第二指（若仍按着）。
+                    if (slot1Down) {
+                        touchAction(MotionEvent.ACTION_POINTER_UP, mainX, mainY, slot1X, slot1Y, ptrIndex = 1)
+                        slot1Down = false
+                    }
+                    val ux = (event.getX(idx) / width).coerceIn(0f, 1f)
+                    val uy = (event.getY(idx) / height).coerceIn(0f, 1f)
+                    touchAction(MotionEvent.ACTION_UP, ux, uy, 0f, 0f, ptrIndex = 0)
+                } else {
+                    send(event, MotionEvent.ACTION_UP, idx)
+                }
+                resetGesture()
                 parent.requestDisallowInterceptTouchEvent(false)
                 performClick()
                 return true
@@ -755,18 +1015,33 @@ private class PreviewView(context: Context, private val service: ProjectionServi
 
     override fun performClick(): Boolean = super.performClick()
 
-    private fun send(event: MotionEvent, action: Int): Boolean {
+    private fun send(event: MotionEvent, action: Int, index: Int): Boolean {
         if (width <= 0 || height <= 0) return false
-        lastX = (event.x / width).coerceIn(0f, 1f)
-        lastY = (event.y / height).coerceIn(0f, 1f)
+        val i = index.coerceAtMost(event.pointerCount - 1).coerceAtLeast(0)
+        lastX = (event.getX(i) / width).coerceIn(0f, 1f)
+        lastY = (event.getY(i) / height).coerceIn(0f, 1f)
         return service.touch(action, lastX, lastY)
     }
 
+    private fun resetGesture() {
+        dragging = false
+        slot1Down = false
+        multiActive = false
+        pointerId1 = -1
+        pointerId2 = -1
+    }
+
     private fun cancelTouch() {
+        stopKeepAlive()
         if (dragging) {
-            service.touch(MotionEvent.ACTION_UP, lastX, lastY)
+            if (multiActive) {
+                if (slot1Down) touchAction(MotionEvent.ACTION_POINTER_UP, mainX, mainY, slot1X, slot1Y, ptrIndex = 1)
+                touchAction(MotionEvent.ACTION_UP, lastX, lastY, 0f, 0f, ptrIndex = 0)
+            } else {
+                service.touch(MotionEvent.ACTION_UP, lastX, lastY)
+            }
             parent?.requestDisallowInterceptTouchEvent(false)
-            dragging = false
+            resetGesture()
         }
     }
 }

@@ -549,12 +549,49 @@ class ProjectionService : Service() {
         source?.attach(null)
     }
 
+    // 触控时序诊断：长按靠 DOWN→UP 的时间差在手机端识别，这里记录每次事件的时刻与坐标。
+    // DOWN/UP 全记；MOVE 每 10 条记 1 条，避免连续滑动刷屏。
+    private var touchLogSeq = 0
+
     internal fun touch(action: Int, x: Float, y: Float): Boolean {
         val session = source ?: return false
         val width = session.link.canvasWidth
         val height = session.link.canvasHeight
         if (!session.hasPicture || width <= 0 || height <= 0) return false
-        return session.link.touch(action, (x * width).toInt(), (y * height).toInt())
+        val px = (x * width).toInt()
+        val py = (y * height).toInt()
+        val label = when (action) {
+            android.view.MotionEvent.ACTION_DOWN -> "DOWN"
+            android.view.MotionEvent.ACTION_UP -> "UP"
+            android.view.MotionEvent.ACTION_MOVE -> "MOVE"
+            else -> "ACT$action"
+        }
+        val keep = label != "MOVE" || (touchLogSeq++ % 10 == 0)
+        val ok = session.link.touch(action, px, py)
+        if (keep) record("触控 $label ($px,$py) -> $ok")
+        return ok
+    }
+
+    // 复合动作通道（0x68001）：双指缩放。action 已含指针索引高字节。
+    // x1/y1 = 第一指(id0)，x2/y2 = 第二指(id1)；任一为负表示该槽位无手指（单指阶段已退回单点通道）。
+    internal fun touchAction(action: Int, x1: Float, y1: Float, x2: Float, y2: Float): Boolean {
+        val session = source ?: return false
+        val width = session.link.canvasWidth
+        val height = session.link.canvasHeight
+        if (!session.hasPicture || width <= 0 || height <= 0) return false
+        val px1 = (x1 * width).toInt()
+        val py1 = (y1 * height).toInt()
+        // 无第二指必须发 0：手机侧用 proto.number(4)!=0 || proto.number(5)!=0 判断第二指是否存在，
+        // 发 -1 会被当成真实手指并 clamp 成 (0,0) 幽灵触点，导致捏合结束后地图偶发跳左上角。
+        val px2 = if (x2 < 0f) 0 else (x2 * width).toInt()
+        val py2 = if (y2 < 0f) 0 else (y2 * height).toInt()
+        val ok = session.link.touchAction(action, px1, py1, px2, py2)
+        // DOWN/UP/POINTER_DOWN/POINTER_UP 等关键动作每条都记，MOVE 每 3 条记 1 条——
+        // 便于精确定位偶发乱跳发生在哪两指/哪次抬指，同时不至于把日志撑爆。
+        val code = action and 0xFF
+        if (code == 0 || code == 1 || code == 5 || code == 6 || code == 3 || touchLogSeq++ % 3 == 0)
+            record("触控 ACTION(${code},idx=${action shr 8}) ($px1,$py1)/($px2,$py2) -> $ok")
+        return ok
     }
 
     // 一键复制日志用的完整环形缓冲（带时间戳），与 UI 展示的 30 条分开。

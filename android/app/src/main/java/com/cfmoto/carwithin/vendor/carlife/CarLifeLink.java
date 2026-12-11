@@ -108,9 +108,13 @@ public final class CarLifeLink {
 
     // 数据面
     static final int MSG_VIDEO_FRAME = 131073;         // 0x20001
-    static final int MSG_TOUCH_DOWN = 425986;
-    static final int MSG_TOUCH_UP = 425987;
-    static final int MSG_TOUCH_MOVE = 425988;
+    // 触控：0x68002/3/4 是单点消息（CarlifeTouchSinglePoint{x,y}，无指针概念）；
+    // 0x68001 是复合动作（CarlifeTouchAction{action,x,y}），action 为原始 MotionEvent
+    // 动作码、指针索引在高字节，双指缩放必须走这条通道。
+    static final int MSG_TOUCH_ACTION = 425985;        // 0x68001 复合动作
+    static final int MSG_TOUCH_DOWN = 425986;          // 0x68002
+    static final int MSG_TOUCH_UP = 425987;            // 0x68003
+    static final int MSG_TOUCH_MOVE = 425988;          // 0x68004
 
     // --------------------------------------------------------------- 回调
 
@@ -670,15 +674,70 @@ public final class CarLifeLink {
         } else {
             messageId = MSG_TOUCH_MOVE;
         }
+        return enqueueTouch(messageId, x, y, -1, -1, -1);
+    }
+
+    /**
+     * 复合动作通道（0x68001）：双指缩放走这里。
+     * <p>手机侧（CarLifeOutput.touch / OPPO Car+ 同款）对 payload 的解析是：
+     * field1=action（低字节动作码、高字节指针索引）；field2/3=第一指(id=0)坐标；
+     * field4/5=第二指(id=1)坐标。DOWN/MOVE/POINTER_DOWN 会用“本条消息里的触点”
+     * 整体替换引擎的触点集合，因此每一帧都必须把当前按住的两根手指坐标一起带上，
+     * 只发一根会让双指永远建立不起来、坐标在两指间跳（乱跑）。
+     *
+     * @param action 动作码（含高字节指针索引）
+     * @param x1,y1  第一指坐标；x2,y2 第二指坐标，<0 表示该槽位没有手指（不写 field4/5）
+     */
+    public boolean touchAction(int action, int x1, int y1, int x2, int y2) {
+        if (closed || !videoStarted) {
+            return false;
+        }
+        return enqueueTouch(MSG_TOUCH_ACTION, x1, y1, action, x2, y2);
+    }
+
+    private boolean enqueueTouch(int messageId, int x1, int y1, int action, int x2, int y2) {
         int cw = Math.max(1, canvasWidth);
         int chh = Math.max(1, canvasHeight);
-        int px = Math.max(0, Math.min(cw - 1, x));
-        int py = Math.max(0, Math.min(chh - 1, y));
+        int px1 = Math.max(0, Math.min(cw - 1, x1));
+        int py1 = Math.max(0, Math.min(chh - 1, y1));
+        // 无第二指统一编码为 0（手机侧以非 0 判定第二指存在，-1 会产生 (0,0) 幽灵触点）。
+        int px2 = x2 < 0 ? 0 : Math.max(0, Math.min(cw - 1, x2));
+        int py2 = y2 < 0 ? 0 : Math.max(0, Math.min(chh - 1, y2));
         synchronized (touchQueue) {
-            if (messageId == MSG_TOUCH_MOVE && touchQueue.size() > 8) {
-                return true; // 手势跟手优先：积压时丢弃过时的 MOVE
+            boolean singleMove = messageId == MSG_TOUCH_MOVE;
+            // 复合 MOVE（低字节动作码 = ACTION_MOVE）：手机侧每帧用本条触点整体替换，
+            // 一条消息已带齐两指坐标，中间积压的 MOVE 帧纯属冗余。
+            boolean multiMove = messageId == MSG_TOUCH_ACTION
+                    && (action & 0xFF) == android.view.MotionEvent.ACTION_MOVE;
+            // 跟手优先：MOVE 队尾若是同类 MOVE 就直接覆盖成最新坐标（只发最新位置）。
+            // 触摸采样率(60~120Hz)远高于 socket 写速率，不合并会积压滞后的旧帧，
+            // 一旦触发丢弃，车机两指坐标停在某旧帧又跳到新帧 —— 这就是“偶尔跳”。
+            // 注意：边界帧 DOWN/POINTER_DOWN/POINTER_UP/UP 绝不合并，保证手势状态完整。
+            if ((singleMove || multiMove) && !touchQueue.isEmpty()) {
+                int[] last = touchQueue.peekLast();
+                boolean sameKind = last != null && (
+                        (singleMove && last[0] == MSG_TOUCH_MOVE)
+                                || (multiMove && last[0] == MSG_TOUCH_ACTION
+                                    && (last[3] & 0xFF) == android.view.MotionEvent.ACTION_MOVE));
+                if (sameKind) {
+                    last[1] = px1;
+                    last[2] = py1;
+                    if (multiMove) {
+                        last[3] = action;   // 指针索引跟随最新一帧
+                        last[4] = px2;      // 两指坐标一起更新，保持同一条消息内自洽
+                        last[5] = py2;
+                    }
+                    ensureTouchThread();
+                    touchQueue.notifyAll();
+                    return true;
+                }
             }
-            touchQueue.add(new int[]{messageId, px, py});
+            // 积压保护：MOVE 已做队尾合并，正常不会积压；此处仅兜底异常风暴。
+            int limit = messageId == MSG_TOUCH_ACTION ? 16 : (singleMove ? 8 : 32);
+            if (touchQueue.size() > limit) {
+                return true;
+            }
+            touchQueue.add(new int[]{messageId, px1, py1, action, px2, py2});
             ensureTouchThread();
             touchQueue.notifyAll();
         }
@@ -704,7 +763,18 @@ public final class CarLifeLink {
                     cmd = touchQueue.poll();
                 }
                 try {
-                    byte[] body = new Proto.Writer().int32(1, cmd[1]).int32(2, cmd[2]).toByteArray();
+                    // 复合动作 0x68001 负载 CarlifeTouchAction{1:action, 2:x1, 3:y1, 4:x2, 5:y2}：
+                    // field2/3=第一指(id0)，field4/5=第二指(id1)。手机侧每帧用本条消息的触点
+                    // 整体替换触点集合，所以两指坐标必须写全，否则双指建立不起来、坐标乱跳。
+                    // 单点 0x68002/3/4 负载 CarlifeTouchSinglePoint{1:x, 2:y}，两者不能混用。
+                    byte[] body;
+                    if (cmd[0] == MSG_TOUCH_ACTION) {
+                        Proto.Writer w = new Proto.Writer().int32(1, cmd[3]).int32(2, cmd[1]).int32(3, cmd[2]);
+                        if (cmd[4] >= 0 && cmd[5] >= 0) w.int32(4, cmd[4]).int32(5, cmd[5]);
+                        body = w.toByteArray();
+                    } else {
+                        body = new Proto.Writer().int32(1, cmd[1]).int32(2, cmd[2]).toByteArray();
+                    }
                     byte[] wire = encryptionOn ? aesOrThrow(Cipher.ENCRYPT_MODE, body) : body;
                     writeFrame(Channel.TOUCH, cmd[0], wire);
                 } catch (Exception e) {
