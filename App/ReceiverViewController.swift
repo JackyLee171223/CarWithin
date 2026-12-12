@@ -100,6 +100,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     /// 0 = follow the head unit's screen, 1 = the fixed resolution.
     private let sizeModeControl = ChoiceMenu(items: [CWL("跟随车机"), CWL("固定尺寸")])
     private let iconSizeControl = ChoiceMenu(items: ReceiverConfiguration.iconSizes.map { "\($0.title)（\($0.widthMM) mm）" })
+    /// 450CL-C 圆屏：自定义 CarPlay 源头分辨率（与投屏编码尺寸解耦）。
+    private let customSourceSwitch = UISwitch()
+    private let sourceWidthField = UITextField()
+    private let sourceHeightField = UITextField()
     private let autoRestartSwitch = UISwitch()
     private let performanceControl = ChoiceMenu(items: BrowserPerformance.allCases.map(\.title))
     private let showTouchesSwitch = UISwitch()
@@ -489,6 +493,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         openNetworkSwitch.isOn = selectedPreset?.isOpen ?? false
         channelField.keyboardType = .numberPad
         channelField.placeholder = CWL("默认 36，一般无需修改")
+        // 450CL-C 自定义源分辨率：开关切换重建设置页以展开/收起输入框；宽高输入结束即校验持久化。
+        customSourceSwitch.addTarget(self, action: #selector(customSourceSwitchChanged), for: .valueChanged)
+        sourceWidthField.keyboardType = .numberPad
+        sourceHeightField.keyboardType = .numberPad
+        sourceWidthField.placeholder = "400–2000"
+        sourceHeightField.placeholder = "400–2000"
+        sourceWidthField.addTarget(self, action: #selector(sourceSizeEditingEnded), for: .editingDidEnd)
+        sourceHeightField.addTarget(self, action: #selector(sourceSizeEditingEnded), for: .editingDidEnd)
         bluetoothSetupSwitch.addTarget(self, action: #selector(modeChanged), for: .valueChanged)
         modeControl.selectedSegmentIndex = UIDevice.current.userInterfaceIdiom == .phone ? 1 : 0
         modeControl.isHidden = UIDevice.current.userInterfaceIdiom == .phone
@@ -976,6 +988,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private func planDisplay(for screen: CarScreen?) -> DisplayPlan {
         if let profile = outputMode.motorcycleProfile {
             let icon = ReceiverConfiguration.iconSizes[max(0, iconSizeControl.selectedSegmentIndex)].widthMM
+            // 450CL-C 圆屏：自定义 CarPlay 源头分辨率开启后，改的是 iPhone 端渲染尺寸，
+            // 与投给仪表的编码尺寸（握手协商 544×512）解耦。关闭或未填完整则沿用默认。
+            if profile == .cfmoto450CLC, let custom = CarPlaySourceResolution.load().effective {
+                return DisplayPlan(width: custom.width, height: custom.height, fps: 30, codec: .h264, iconWidthMM: icon)
+            }
             return DisplayPlan(width: profile.width, height: profile.height, fps: 30, codec: .h264, iconWidthMM: icon)
         }
         if let cfmoto = cfmotoProfile {
@@ -1969,6 +1986,24 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             }
         }
     }
+    /// 450CL-C 自定义源分辨率开关：保存状态并让设置页重建以展开/收起宽高输入框。
+    @objc private func customSourceSwitchChanged() {
+        var value = CarPlaySourceResolution.load()
+        value.enabled = customSourceSwitch.isOn
+        value.save()
+        NotificationCenter.default.post(name: SettingsPageController.reloadRequested, object: nil)
+    }
+
+    /// 宽/高输入结束：写入并校验 400–2000 偶数；非法输入回退为 nil（重新显示灰色占位）。
+    @objc private func sourceSizeEditingEnded(_ field: UITextField) {
+        var value = CarPlaySourceResolution.load()
+        let parsed = Int(field.text?.trimmingCharacters(in: .whitespaces) ?? "")
+        let valid = CarPlaySourceResolution.valid(parsed)
+        field.text = valid.map(String.init)
+        if field === sourceWidthField { value.width = valid } else { value.height = valid }
+        value.save()
+    }
+
     @objc private func modeChanged() {
         ensureInstrumentAutoStartTimer()
         if UIDevice.current.userInterfaceIdiom == .phone { modeControl.selectedSegmentIndex = 1 }
@@ -2778,9 +2813,21 @@ extension ReceiverViewController {
                 var sections = [SettingsSection(profile.title, footer: profile.instructions, [.info(CWL("仪表画面"), profile.detail)])]
                 if profile == .cfmoto450CLC {
                     let a = FrameAdjust.load()
-                    sections.append(SettingsSection(CWL("圆屏画面调节"), footer: CWL("画面先按四边边距内缩，再按缩放显示，最后按位移偏移；四周填黑（被圆屏遮挡区域）。调节实时生效于下次投屏。"), [
+                    let source = CarPlaySourceResolution.load()
+                    customSourceSwitch.isOn = source.enabled
+                    sourceWidthField.text = source.width.map(String.init)
+                    sourceHeightField.text = source.height.map(String.init)
+                    var adjustRows: [SettingsRow] = [
                         .page(CWL("边距与缩放"), icon: ("crop", .systemOrange), detail: { CWL("左右 \(a.marginLeft)/\(a.marginRight) · 上下 \(a.marginTop)/\(a.marginBottom) · 缩放 \(a.zoom)%") }) { [unowned self] in self.frameAdjustPage() }
-                    ]))
+                    ]
+                    // 自定义 CarPlay 源分辨率：开关打开后展开宽/高两个输入框。
+                    // 仅改 iPhone 端渲染尺寸，投给仪表的尺寸仍由握手协商（实车 544×512）。
+                    adjustRows.append(.control(CWL("自定义分辨率"), icon: ("arrow.up.left.and.arrow.down.right", .systemBlue), customSourceSwitch))
+                    if source.enabled {
+                        adjustRows.append(.field(CWL("宽（像素）"), sourceWidthField, placeholder: "400–2000"))
+                        adjustRows.append(.field(CWL("高（像素）"), sourceHeightField, placeholder: "400–2000"))
+                    }
+                    sections.append(SettingsSection(CWL("圆屏画面调节"), footer: CWL("画面先按四边边距内缩，再按缩放显示，最后按位移偏移；四周填黑（被圆屏遮挡区域）。\n自定义分辨率只改 CarPlay 源头画面尺寸（400–2000 偶数），投给仪表的尺寸仍由握手决定（实车 544×512）；开启后长方形源画面等比放入仪表画布、四周留黑。修改下次启动投屏生效。"), adjustRows))
                 }
                 sections.append(SettingsSection(CWL("图标"), [.control(CWL("CarPlay 图标大小"), icon: ("square.grid.2x2.fill", .systemPurple), iconSizeControl)]))
                 return sections

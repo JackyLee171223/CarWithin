@@ -91,4 +91,78 @@ struct FrameAdjust: Equatable, Codable {
         compositor.render(placed.composited(over: CIImage(color: .black)).cropped(to: bounds),
                           to: buffer, bounds: bounds, colorSpace: CGColorSpaceCreateDeviceRGB())
     }
+
+    /// 自定义分辨率开启时，源画面按 contain（等比完整放入、四周留黑）合成，
+    /// 而不是默认的 cover（居中裁切填满）。这样 800×480 的长方形源在 544×512
+    /// 圆屏画布上呈现为上下留黑的长方形，而不是被裁成近似方形。
+    /// 边距 / 缩放 / 位移仍然叠加：安全区 = 画布减四边边距，contain 的目标矩形
+    /// 为「安全区 × zoom」，再按 offsetX/offsetY 平移。
+    func renderContain(_ source: CIImage, into buffer: CVPixelBuffer, width: Int, height: Int, compositor: CIContext) {
+        let w = CGFloat(width), h = CGFloat(height)
+        let v = clamped
+        let dstL = max(CGFloat(v.marginLeft), 0)
+        let dstT = max(CGFloat(v.marginTop), 0)
+        let dstR = max(w - CGFloat(v.marginRight), dstL + 1)
+        let dstB = max(h - CGFloat(v.marginBottom), dstT + 1)
+        let dstW = dstR - dstL, dstH = dstB - dstT
+
+        let src = source.extent
+        guard src.width > 0, src.height > 0 else { return }
+        let scale = CGFloat(v.zoom) / 100
+        // 源完整放入「安全区 × zoom」，保持源宽高比 → 四周留黑。
+        let fit = min(dstW * scale / src.width, dstH * scale / src.height)
+        let rw = src.width * fit, rh = src.height * fit
+        let cx = (dstL + dstR) / 2 + CGFloat(v.offsetX) / 100 * dstW
+        // CoreImage 原点在左下，offsetY 取反保持「正值下移」语义。
+        let cy = h - ((dstT + dstB) / 2 + CGFloat(v.offsetY) / 100 * dstH)
+        let target = CGRect(x: cx - rw / 2, y: cy - rh / 2, width: rw, height: rh)
+
+        var transform = CGAffineTransform(translationX: target.minX, y: target.minY)
+        transform = transform.concatenating(CGAffineTransform(scaleX: fit, y: fit))
+        transform = transform.concatenating(CGAffineTransform(translationX: -src.minX, y: -src.minY))
+        let placed = source.transformed(by: transform)
+
+        let bounds = CGRect(x: 0, y: 0, width: w, height: h)
+        compositor.render(placed.composited(over: CIImage(color: .black)).cropped(to: bounds),
+                          to: buffer, bounds: bounds, colorSpace: CGColorSpaceCreateDeviceRGB())
+    }
+}
+
+/// 春风 450CL-C 圆屏的「CarPlay 源头分辨率」自定义设置。
+/// 与投给仪表的编码尺寸（握手协商 544×512）完全解耦：这里只改变 iPhone 端
+/// CarPlay 的渲染尺寸，仪表得到的仍是协商尺寸；源画面经 FrameAdjust 合成到
+/// 544×512 画布，自定义开启时改用 contain 呈现长方形。
+struct CarPlaySourceResolution: Equatable, Codable {
+    var enabled = false
+    /// nil = 用户未输入，显示灰色 placeholder；输入后才存具体数值。
+    var width: Int?
+    var height: Int?
+
+    static let `default` = CarPlaySourceResolution()
+    private static let storeKey = "carplay-source-resolution-450CLC"
+
+    static func load() -> CarPlaySourceResolution {
+        guard let data = UserDefaults.standard.data(forKey: storeKey),
+              let value = try? JSONDecoder().decode(CarPlaySourceResolution.self, from: data) else { return .default }
+        return value
+    }
+
+    func save() {
+        guard let data = try? JSONEncoder().encode(self) else { return }
+        UserDefaults.standard.set(data, forKey: Self.storeKey)
+    }
+
+    var isOn: Bool { enabled }
+
+    /// 源头分辨率只允许 400…2000 的偶数（H.264 4:2:0 需偶数）。无效时返回 nil。
+    static func valid(_ value: Int?) -> Int? {
+        guard let value, (400...2000).contains(value) else { return nil }
+        return value % 2 == 0 ? value : value - 1
+    }
+
+    /// 启用且宽高都已输入且合法时，返回要声明给 iPhone 的 CarPlay 渲染尺寸。
+    var effective: (width: Int, height: Int)? {
+        guard enabled, let w = Self.valid(width), let h = Self.valid(height) else { return nil }
+        return (w, h)
+    }
 }

@@ -429,7 +429,14 @@ final class CfmotoOutput {
             //  ② 每帧从 UserDefaults 重读最新 FrameAdjust，而不是用 start() 时 profile 里的快照：
             //     这样投屏过程中调滑块、或仅重连仪表（同一实例不重新 start）都能立即生效。
             if profile.frameAdjust != nil {
-                FrameAdjust.load().render(source, into: buffer, width: width, height: height, compositor: compositor)
+                let adjust = FrameAdjust.load()
+                // 自定义 CarPlay 源分辨率开启且宽高合法时，源画面是长方形（如 800×480），
+                // 用 contain 等比放入 544×512 画布、四周留黑；否则沿用原 cover 行为。
+                if CarPlaySourceResolution.load().effective != nil {
+                    adjust.renderContain(source, into: buffer, width: width, height: height, compositor: compositor)
+                } else {
+                    adjust.render(source, into: buffer, width: width, height: height, compositor: compositor)
+                }
                 return buffer
             }
             if CVPixelBufferGetWidth(image) == width, CVPixelBufferGetHeight(image) == height { return image }

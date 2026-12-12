@@ -215,7 +215,11 @@ final class SettingsPageController: UITableViewController {
         navigationItem.largeTitleDisplayMode = .never
         NotificationCenter.default.addObserver(self, selector: #selector(statusChanged(_:)), name: StatusLabel.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(editingEnded(_:)), name: UITextField.textDidEndEditingNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(reloadRequested(_:)), name: Self.reloadRequested, object: nil)
     }
+    /// 让任意控件（如开关）请求重建当前设置页，用于展开/收起联动的行。
+    static let reloadRequested = Notification.Name("SettingsPageController.reloadRequested")
+    @objc private func reloadRequested(_ note: Notification) { reload() }
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         reload()
