@@ -818,22 +818,27 @@ class ProjectionService : Service() {
             if (enabled) ensurePreviewDecoder()
         }
 
-        private var softFrameSkip = 0
+        private var wasSoftActive = false
 
         private fun feedInstrument(bytes: ByteArray, key: Boolean) {
             // 主页且未投屏：完全跳过软解，避免逐像素转换与位图更新拖慢主线程。
-            if (!softDecodeActive()) return
+            // 每帧仍照常喂给硬解（onVideoFrame 里 surfaceDecoder.feed），主画面不受影响。
+            val active = softDecodeActive()
+            if (!active) {
+                wasSoftActive = false
+                return
+            }
             val decoder = instrumentDecoder ?: return
 
-            // 仅边距预览（未投屏）时按 2 帧喂 1 帧降频；投屏时全速。
-            // 关键帧永远喂，保证从暂停恢复或丢帧后能重建参考链，不会花屏。
-            if (!key && output == null) {
-                softFrameSkip++
-                if (softFrameSkip % 2 == 1) return
-            } else {
-                softFrameSkip = 0
+            // 从「暂停」恢复的那一刻，解码器状态已停滞：强制等下一个关键帧重建参考链，防止花屏。
+            if (!wasSoftActive) {
+                wasSoftActive = true
+                instrumentWaitingForKey = true
+                receiver.execute { requestFrame() }
             }
 
+            // 降频只在解码器内部「跳渲染」实现（renderStride），所有帧仍完整喂入解码，
+            // 绝不在这里丢帧——丢 P 帧会破坏 H.264 参考链导致花屏。
             var frame = bytes
             if (instrumentWaitingForKey) {
                 if (!key) return
