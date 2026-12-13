@@ -83,6 +83,8 @@ class ProjectionService : Service() {
     internal val state = mutableState.asStateFlow()
     private val preview = VideoPreview()
     private var previewSurface: Surface? = null
+    // 边距调节页是否可见：只有它可见或正在投屏时才需要软解，主页纯硬解省 CPU。
+    @Volatile private var marginsPageVisible = false
     private lateinit var p2p: P2pController
     private var route: P2pController.Route? = null
     private var source: CarLifeSession? = null
@@ -468,7 +470,10 @@ class ProjectionService : Service() {
             },
         )
         output = session
-        if (!testPattern) source?.enableInstrument(true)
+        if (!testPattern) {
+            source?.enableInstrument(true)
+            source?.updateSoftDecodeDemand()   // 投屏中：软解全速
+        }
         mutableState.update { it.copy(
             outputRunning = true,
             testPattern = testPattern,
@@ -492,7 +497,8 @@ class ProjectionService : Service() {
         val session = output ?: return
         output = null
         session.stop()
-        // 不再关闭软解：边距页仍需 Car+ 实时画面做所见即所得预览。
+        // 不再关闭软解：边距页可见时仍需实时画面；若边距页也不可见则按需喂帧会停下。
+        source?.updateSoftDecodeDemand()
         mutableState.update { it.copy(outputRunning = false, testPattern = false, output = message) }
         releaseForegroundIfIdle()
     }
@@ -547,6 +553,12 @@ class ProjectionService : Service() {
         if (previewSurface !== surface) return
         previewSurface = null
         source?.attach(null)
+    }
+
+    /** 边距调节页可见性：可见时开启软解预览（降频），离开且未投屏时停止软解省 CPU。 */
+    internal fun setMarginsPageVisible(visible: Boolean) {
+        marginsPageVisible = visible
+        source?.updateSoftDecodeDemand()
     }
 
     // 触控时序诊断：长按靠 DOWN→UP 的时间差在手机端识别，这里记录每次事件的时刻与坐标。
@@ -779,7 +791,7 @@ class ProjectionService : Service() {
 
         /**
          * 软解一路 CarLife 帧到 bitmap，投屏编码与边距页预览共用同一份，只跑一路软解。
-         * Car+ 一连上就常驻（不再随投屏停止而释放），边距页随时能看到实时画面随边距缩放。
+         * 按需启动：仅当「正在投屏」或「边距调节页可见」时才软解；主页纯硬解直出，省 CPU。
          */
         @Synchronized
         fun ensurePreviewDecoder() {
@@ -789,14 +801,39 @@ class ProjectionService : Service() {
             receiver.execute { requestFrame() }
         }
 
-        /** 兼容原调用点：true=确保软解常驻；false 不再释放，边距页仍需实时画面。 */
+        /** 是否需要软解：投屏中（仪表画面依赖软解位图）或边距页可见（实时预览）。 */
+        private fun softDecodeActive(): Boolean = output != null || marginsPageVisible
+
+        /** 边距页可见性变化 / 投屏启停时调用，调整软解的渲染节流。 */
+        fun updateSoftDecodeDemand() {
+            val decoder = instrumentDecoder ?: return
+            // 投屏中必须全速（仪表帧率）；仅边距预览时降到约半帧率省 CPU。
+            decoder.setRenderStride(if (output != null) 1 else 2)
+            if (softDecodeActive()) receiver.execute { requestFrame() }
+        }
+
+        /** 兼容原调用点：true=需要软解时确保创建；false 不主动释放（按需喂帧里会停）。 */
         @Synchronized
         fun enableInstrument(enabled: Boolean) {
             if (enabled) ensurePreviewDecoder()
         }
 
+        private var softFrameSkip = 0
+
         private fun feedInstrument(bytes: ByteArray, key: Boolean) {
+            // 主页且未投屏：完全跳过软解，避免逐像素转换与位图更新拖慢主线程。
+            if (!softDecodeActive()) return
             val decoder = instrumentDecoder ?: return
+
+            // 仅边距预览（未投屏）时按 2 帧喂 1 帧降频；投屏时全速。
+            // 关键帧永远喂，保证从暂停恢复或丢帧后能重建参考链，不会花屏。
+            if (!key && output == null) {
+                softFrameSkip++
+                if (softFrameSkip % 2 == 1) return
+            } else {
+                softFrameSkip = 0
+            }
+
             var frame = bytes
             if (instrumentWaitingForKey) {
                 if (!key) return

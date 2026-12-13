@@ -813,7 +813,13 @@ private class MarginCanvasView(context: Context, private val service: Projection
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        service.setMarginsPageVisible(true)   // 边距页可见：开启软解实时预览
         schedule()
+    }
+
+    override fun onDetachedFromWindow() {
+        service.setMarginsPageVisible(false)  // 离开边距页：未投屏时停软解省 CPU
+        super.onDetachedFromWindow()
     }
 
     override fun onDraw(canvas: android.graphics.Canvas) {

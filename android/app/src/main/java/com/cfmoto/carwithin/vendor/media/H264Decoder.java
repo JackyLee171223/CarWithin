@@ -48,6 +48,18 @@ public final class H264Decoder {
     private long frameIndex;
     private int lastLuma = -1;
 
+    // 渲染节流：只让每 renderStride 个输出帧做逐像素转换 + 位图更新，其余帧仅解码并释放。
+    // 解码链始终保持完整（每帧都 queue/drain/release），不会因跳帧破坏 H.264 参考关系。
+    // 1=每帧渲染（默认，投屏时用）；2=约半帧率（纯边距预览时用）。
+    private volatile int renderStride = 1;
+    private int renderCountdown = 0;
+
+    /** 设置渲染节流；stride 限制在 1..4。仅影响位图更新频率，不影响解码正确性。 */
+    public void setRenderStride(int stride) {
+        renderStride = Math.max(1, Math.min(4, stride));
+        renderCountdown = 0;
+    }
+
     public H264Decoder(Listener listener) {
         this.listener = listener;
     }
@@ -195,13 +207,22 @@ public final class H264Decoder {
                 return;
             }
             if (bufferInfo.size > 0) {
-                render(out);
+                if (renderCountdown <= 0) {
+                    render(out);
+                    renderCountdown = renderStride - 1;
+                }
                 frameIndex++;
                 listener.onFrameRendered(frameIndex, lastLuma);
             }
             codec.releaseOutputBuffer(out, false);
         }
     }
+
+    // 复用整行缓冲：把逐像素 ByteBuffer.get(index) 的边界检查降到按行 bulk get。
+    // 这是每帧几十万像素的热点，改动后行为完全一致，只是读取方式更高效。
+    private byte[] rowY;
+    private byte[] rowU;
+    private byte[] rowV;
 
     /** 把 YUV 输出转成 Bitmap（复用同一个 Bitmap，避免每帧分配）。 */
     private void render(int index) {
@@ -232,20 +253,29 @@ public final class H264Decoder {
             int vRowStride = vp.getRowStride();
             int vPixStride = vp.getPixelStride();
 
+            int uvCount = ((w - 1) >> 1) + 1;
+            if (rowY == null || rowY.length < w) rowY = new byte[w];
+            if (rowU == null || rowU.length < uvCount) rowU = new byte[uvCount];
+            if (rowV == null || rowV.length < uvCount) rowV = new byte[uvCount];
+            int uLeft = crop.left >> 1;
+            int uStart = uLeft * uPixStride;
+            int vStart = uLeft * vPixStride;
+
             long sumY = 0;
             int idx = 0;
             for (int y = 0; y < h; y++) {
                 int sourceY = crop.top + y;
-                int yBase = sourceY * yRowStride;
-                int uBase = (sourceY >> 1) * uRowStride;
-                int vBase = (sourceY >> 1) * vRowStride;
+                int yBase = sourceY * yRowStride + crop.left * yPixStride;
+                int chromaBase = (sourceY >> 1);
+                bulkRow(yb, yBase, rowY, w, yPixStride);
+                bulkRow(ub, chromaBase * uRowStride + uStart, rowU, uvCount, uPixStride);
+                bulkRow(vb, chromaBase * vRowStride + vStart, rowV, uvCount, vPixStride);
                 for (int x = 0; x < w; x++) {
-                    int sourceX = crop.left + x;
-                    int Y = yb.get(yBase + sourceX * yPixStride) & 0xFF;
-                    int U = ub.get(uBase + (sourceX >> 1) * uPixStride) & 0xFF;
-                    int V = vb.get(vBase + (sourceX >> 1) * vPixStride) & 0xFF;
-                    sumY += Y;
-                    argb[idx++] = yuv2rgb(Y, U, V);
+                    int u = rowU[x >> 1] & 0xFF;
+                    int v = rowV[x >> 1] & 0xFF;
+                    int yv = rowY[x] & 0xFF;
+                    sumY += yv;
+                    argb[idx++] = yuv2rgb(yv, u, v);
                 }
             }
             lastLuma = (int) (sumY / (long) (w * h));
@@ -253,6 +283,20 @@ public final class H264Decoder {
             listener.onBitmap(bitmap);
         } finally {
             image.close();
+        }
+    }
+
+    /** plane 中 base 起按步长取 count 个样本，紧密存入 dst[0..count)。 */
+    private static void bulkRow(ByteBuffer src, int base, byte[] dst, int count, int pixStride) {
+        if (pixStride == 1) {
+            src.position(base);
+            src.get(dst, 0, count);
+        } else {
+            int p = base;
+            for (int i = 0; i < count; i++) {
+                dst[i] = src.get(p);
+                p += pixStride;
+            }
         }
     }
 
@@ -267,18 +311,16 @@ public final class H264Decoder {
     /** BT.601 limited range YUV → ARGB。 */
     private static int yuv2rgb(int y, int u, int v) {
         int c = y - 16;
-        if (c < 0) {
-            c = 0;
-        }
+        if (c < 0) c = 0;
         int d = u - 128;
         int e = v - 128;
         int r = (298 * c + 409 * e + 128) >> 8;
         int g = (298 * c - 100 * d - 208 * e + 128) >> 8;
         int b = (298 * c + 516 * d + 128) >> 8;
-        r = clamp(r);
-        g = clamp(g);
-        b = clamp(b);
-        return 0xFF000000 | (r << 16) | (g << 8) | b;
+        return 0xFF000000
+                | (clamp(r) << 16)
+                | (clamp(g) << 8)
+                | clamp(b);
     }
 
     private static int clamp(int v) {
