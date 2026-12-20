@@ -1090,18 +1090,42 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
     // MARK: - 春风车况主页卡片
     /// 开关打开且有 Token 时才显示卡片；否则从主页移除。
-    private func reloadVehicleCard() {
-        let visible = CfMotoApi.isVehicleCardEnabled() && CfMotoApi.hasToken()
-        vehicleCardSection.isHidden = !visible
-        if visible {
-            vehicleCardView.data = CfMotoApi.loadCache()
-            // 后台合成场景（影棚渐变 + 石雕字 + 车），缓存到 App Group
-            DispatchQueue.global(qos: .utility).async { [weak self] in
-                let scene = SceneComposer.getScene("card", car: CfMotoApi.getCarImage(), stamp: CfMotoApi.carStamp())
-                DispatchQueue.main.async { self?.vehicleCardView.scene = scene }
+    /// 设置一级菜单「春风车况」的行：开关 + 登录 + 改名，全部在一级可操作。
+    private func vehicleQuickRows() -> [SettingsRow] {
+        let sw = UISwitch()
+        sw.isOn = CfMotoApi.isVehicleCardEnabled()
+        sw.addTarget(self, action: #selector(vehicleCardSwitchChanged(_:)), for: .valueChanged)
+        var rows: [SettingsRow] = [
+            .control(CWL("主页显示车况卡片"), icon: ("gauge.badge.plus", .systemTeal), sw),
+            .action(CWL(CfMotoApi.hasToken() ? "管理账号 / Token" : "登录 / 粘贴 Token"), icon: ("person.badge.key", .systemBlue)) { [unowned self] in
+                self.presentVehicleLogin()
+            },
+            .action(CWL("修改车名"), icon: ("pencil", .systemOrange)) { [unowned self] in
+                VehicleSettings.presentRename(from: self) { [weak self] in
+                    self?.reloadVehicleCard(); self?.reloadVisibleSettings()
+                }
             }
-            if vehicleCardView.data == nil { refreshVehicleCard() }
+        ]
+        if CfMotoApi.hasToken() {
+            rows.append(.action(CWL("立即刷新车况"), icon: ("arrow.clockwise", .systemGreen)) { [unowned self] in
+                self.refreshVehicleCard()
+            })
         }
+        return rows
+    }
+
+    private func reloadVehicleCard() {
+        // 开关打开即显示：有 token 显示真实数据，无 token 显示占位引导登录
+        let visible = CfMotoApi.isVehicleCardEnabled()
+        vehicleCardSection.isHidden = !visible
+        guard visible else { return }
+        vehicleCardView.data = CfMotoApi.loadCache()
+        // 后台合成场景（影棚渐变 + 石雕字 + 车），缓存到 App Group
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let scene = SceneComposer.getScene("card", car: CfMotoApi.getCarImage(), stamp: CfMotoApi.carStamp())
+            DispatchQueue.main.async { self?.vehicleCardView.scene = scene }
+        }
+        if vehicleCardView.data == nil && CfMotoApi.hasToken() { refreshVehicleCard() }
     }
 
     /// 拉取车况 + 官方车图（仅首次/换账号），刷新主页卡片并通知 Widget。
@@ -2627,14 +2651,7 @@ extension ReceiverViewController {
                 CWL("当前版本 {1}", [String(describing: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-")])
             }) { [unowned self] in
                 self.checkForUpdates(manual: true)
-            },
-            .externalLink(CWL("GitHub 项目"), icon: ("chevron.left.forwardslash.chevron.right", .systemIndigo)) {
-                UIApplication.shared.open(Self.projectURL)
-            },
-            .action(CWL("版本记录"), icon: ("clock.arrow.circlepath", .systemPurple)) { [unowned self] in
-                self.showVersionHistory()
-            },
-            .page(CWL("赞赏与支持"), icon: ("hands.sparkles.fill", .systemOrange)) { ContributionsViewController() }
+            }
         ]
     }
 
@@ -2795,6 +2812,7 @@ extension ReceiverViewController {
                     .control(CWL("驾驶位"), icon: ("steeringwheel", .systemTeal), driveControl),
                     .page(CWL("车辆"), icon: ("car.fill", .systemTeal)) { [unowned self] in self.vehiclePage() }
                 ]),
+                SettingsSection(CWL("春风车况"), footer: CWL("显示主页车况卡片；桌面添加 CarWithin 小组件查看 4×2 / 4×4 车况。"), self.vehicleQuickRows()),
                 SettingsSection(CWL("后台与画中画"), footer: CWL("锁屏前，请在 iPhone「设置 › 通用 › CarPlay › CarWithin」中打开「锁定时允许 CarPlay」。后台运行会增加耗电。画中画仅显示实时画面。离开 App 时自动开启需打开 iPhone「设置 › 通用 › 画中画」中的自动选项。"), [
                     .control(CWL("锁屏与后台继续运行"), icon: ("lock.fill", .systemPurple), keepAliveSwitch),
                     .control(CWL("画中画开启时机"), icon: ("pip.fill", .systemIndigo), pictureInPictureTiming)

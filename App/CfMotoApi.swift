@@ -70,8 +70,11 @@ enum CfMotoApi {
     }
     static func carImageURL() -> URL { containerDir().appendingPathComponent(carImageName) }
 
-    // MARK: - 主页卡片开关
-    static func isVehicleCardEnabled() -> Bool { prefs.bool(forKey: K.showVehicle) }
+    // MARK: - 主页卡片开关（默认开启，新装用户直接能看到车况卡片）
+    static func isVehicleCardEnabled() -> Bool {
+        guard prefs.object(forKey: K.showVehicle) != nil else { return true }
+        return prefs.bool(forKey: K.showVehicle)
+    }
     static func setVehicleCardEnabled(_ on: Bool) { prefs.set(on, forKey: K.showVehicle) }
 
     // MARK: - 车辆名称

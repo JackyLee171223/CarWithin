@@ -20,6 +20,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # MFi 身份文件被 .gitignore 排除、不在源码里，从加密 Secrets 恢复后随包内置。
+      # 与历史公开 IPA 内的认证资源字节一致（可从安装包提取，非代码许可证授权范围）。
+      - name: Restore bundled MFi identity
+        run: |
+          mkdir -p App/BundledIdentity
+          printf '%s' "$MFI_CERT_P7B" | base64 -D > App/BundledIdentity/certificate.p7b
+          printf '%s' "$MFI_LEAF_CER" | base64 -D > App/BundledIdentity/leaf.cer
+          printf '%s' "$MFI_PRIVATE_X963" | base64 -D > App/BundledIdentity/private.x963
+          ls -la App/BundledIdentity/
+          echo "cert=$(md5 -q App/BundledIdentity/certificate.p7b) leaf=$(md5 -q App/BundledIdentity/leaf.cer) key=$(md5 -q App/BundledIdentity/private.x963)"
+        env:
+          MFI_CERT_P7B: ${{ secrets.MFI_CERT_P7B }}
+          MFI_LEAF_CER: ${{ secrets.MFI_LEAF_CER }}
+          MFI_PRIVATE_X963: ${{ secrets.MFI_PRIVATE_X963 }}
+
       # 生成式无依赖工程，generate_project.py 依赖 macOS 自带 plutil。
       # 源码不含签名材料，按 SOURCE-BUILD.md 做 unsigned arm64 Release 构建。
       - name: Generate Xcode project
