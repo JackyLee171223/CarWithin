@@ -444,9 +444,10 @@ enum CfMotoApi {
         let small = resize(img, to: CGSize(width: sw, height: sh))
         guard let scg = small.cgImage,
               let provider = scg.dataProvider, let data = provider.data else { return 0 }
-        let ptr = CFDataGetBytePtr(data)
+        guard let ptr = CFDataGetBytePtr(data) else { return 0 }
         let bytesPerRow = scg.bytesPerRow
-        let alphaIndex = scg.bitmapInfo.contains(.alphaFirst) ? 0 : 3
+        let first = scg.alphaInfo == .alphaFirst || scg.alphaInfo == .premultipliedFirst
+        let alphaIndex = first ? 0 : 3
         var bottom = [Int](repeating: -1, count: sw)
         for y in 0..<sh {
             for x in 0..<sw {

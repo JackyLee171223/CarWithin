@@ -47,12 +47,13 @@ enum SceneComposer {
         let sw = 200
         let sh = max(8, Int(round(CGFloat(sw) * img.size.height / img.size.width)))
         let small = resize(img, to: CGSize(width: sw, height: sh))
-        guard let cg = small.cgImage, let provider = cg.dataProvider, let data = provider.data else {
+        guard let cg = small.cgImage, let provider = cg.dataProvider, let data = provider.data,
+              let ptr = CFDataGetBytePtr(data) else {
             return Box(l: 0.04, t: 0.12, r: 0.96, b: 0.86, clx: 0.24, cly: 0.86, crx: 0.76, cry: 0.86)
         }
-        let ptr = CFDataGetBytePtr(data)
         let bpr = cg.bytesPerRow
-        let ai = cg.bitmapInfo.contains(.alphaFirst) ? 0 : 3
+        let first = cg.alphaInfo == .alphaFirst || cg.alphaInfo == .premultipliedFirst
+        let ai = first ? 0 : 3
         var x0 = sw, y0 = sh, x1 = -1, y1 = -1
         var colBottom = [Int](repeating: -1, count: sw)
         for y in 0..<sh {
