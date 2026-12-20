@@ -52,7 +52,7 @@ enum SceneComposer {
             return Box(l: 0.04, t: 0.12, r: 0.96, b: 0.86, clx: 0.24, cly: 0.86, crx: 0.76, cry: 0.86)
         }
         let bpr = cg.bytesPerRow
-        let first = cg.alphaInfo == .alphaFirst || cg.alphaInfo == .premultipliedFirst
+        let first = cg.alphaInfo.rawValue == CGImageAlphaInfo.first.rawValue || cg.alphaInfo.rawValue == CGImageAlphaInfo.premultipliedFirst.rawValue
         let ai = first ? 0 : 3
         var x0 = sw, y0 = sh, x1 = -1, y1 = -1
         var colBottom = [Int](repeating: -1, count: sw)
@@ -86,7 +86,8 @@ enum SceneComposer {
     private static func logoLayer() -> UIImage {
         let sz: CGFloat = 300
         let word = "CFMOTO"
-        let font = UIFont.boldItalicSystemFont(ofSize: sz)
+        let base = UIFont.systemFont(ofSize: sz, weight: .bold)
+        let font = UIFont(descriptor: base.fontDescriptor.withSymbolicTraits(.traitBold, .traitItalic) ?? base.fontDescriptor, size: sz)
         let dep = max(1, Int(sz * 0.06))
         let tw = (word as NSString).size(withAttributes: [.font: font]).width
         let lw = Int(tw + CGFloat(dep) * 1.2 + sz * 0.08)
@@ -181,11 +182,11 @@ enum SceneComposer {
 
             // 字淡倒影
             let Ll = lh * 0.85
-            c.save()
+            c.saveGState()
             c.clip(to: CGRect(x: left, y: baseY + 1, width: lw, height: min(Ll, CGFloat(H) - baseY - 1)))
             c.translateBy(x: 0, y: 2 * baseY + 1); c.scaleBy(x: 1, y: -1)
             L.draw(in: CGRect(x: left, y: top, width: lw, height: lh))
-            c.restore()
+            c.restoreGState()
             var d: CGFloat = 0
             while d < Ll {
                 let sl = CGFloat(d < Ll * 0.4 ? slN : slF)
@@ -227,11 +228,11 @@ enum SceneComposer {
                 let e1 = Int(round(x0 + CGFloat(b + 1) * span / CGFloat(NB)))
                 if e1 - e0 <= 0 { continue }
                 let g = groundAt(CGFloat(e0 + e1) / 2)
-                c.save()
+                c.saveGState()
                 c.clip(to: CGRect(x: CGFloat(e0), y: g + 1, width: CGFloat(e1 - e0), height: min(Lr, CGFloat(H) - g - 1)))
                 c.translateBy(x: 0, y: 2 * g + 1); c.scaleBy(x: 1, y: -1)
                 scaledCar.draw(in: CGRect(x: fullX, y: fullY, width: scaledCar.size.width, height: scaledCar.size.height))
-                c.restore()
+                c.restoreGState()
                 var dd: CGFloat = 0
                 while dd < Lr {
                     let sl = CGFloat(dd < Lr * 0.4 ? slN : slF)

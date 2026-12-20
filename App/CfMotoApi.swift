@@ -446,7 +446,7 @@ enum CfMotoApi {
               let provider = scg.dataProvider, let data = provider.data else { return 0 }
         guard let ptr = CFDataGetBytePtr(data) else { return 0 }
         let bytesPerRow = scg.bytesPerRow
-        let first = scg.alphaInfo == .alphaFirst || scg.alphaInfo == .premultipliedFirst
+        let first = scg.alphaInfo.rawValue == CGImageAlphaInfo.first.rawValue || scg.alphaInfo.rawValue == CGImageAlphaInfo.premultipliedFirst.rawValue
         let alphaIndex = first ? 0 : 3
         var bottom = [Int](repeating: -1, count: sw)
         for y in 0..<sh {
