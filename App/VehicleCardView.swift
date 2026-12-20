@@ -131,9 +131,9 @@ final class VehicleCardView: UIView {
     }
     private func drawOdometer(_ value: String, x: CGFloat, y: CGFloat) {
         let odo = value.isEmpty ? "0" : value
-        let intPart = String(odo.split(separator: ".").first ?? "0")
+        let intPart = String(odo.split(separator: ".").first ?? Substring("0"))
         let digits = Array(intPart.suffix(4).leftPadded(to: 4))
-        let dec = odo.contains(".") ? String(Array(odo.split(separator: ".").last ?? "0").first ?? "0") : "0"
+        let dec = odo.contains(".") ? String(Array(odo.split(separator: ".").last ?? Substring("0")).first ?? Character("0")) : "0"
         var cx = x
         for ch in digits {
             cell(String(ch), cx, y, color: ink); cx += 23
