@@ -9,6 +9,7 @@ import PhotosUI
 import ImageIO
 import UniformTypeIdentifiers
 import Security
+import WidgetKit
 
 /// UISlider 的 target/action 代理：把 valueChanged 转发给闭包。用 associatedObject 绑定在滑块上，随滑块生命周期保存。
 private final class SliderTarget: NSObject {
@@ -214,6 +215,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var motorcycleAddressKey: String { "motorcycleIP-" + (outputMode.motorcycleProfile?.rawValue ?? "") }
     private func updateMotorcycleStatus(_ message: String) { motorcycleStatus.text = message; motorcycleCardStatus.text = message }
 
+    // 春风车况主页卡片（移植自 Android VehicleCard，与桌面 Widget 共用 App Group 数据）
+    private let vehicleCardView = VehicleCardView()
+    private var vehicleCardSection = UIStackView()
+
     private let cfmotoCard = UIStackView()
     private let cfmotoCardStatus = UILabel()
     private let cfmotoStatus = StatusLabel()
@@ -417,7 +422,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var updateTimer: Timer?
     private weak var updateSheet: UIViewController?
     private var updateSheetAutomatic = false
-    private static let projectURL = URL(string: "https://github.com/xmz28/CarWithin")!
+    private static let projectURL = URL(string: "https://github.com/JackyLee171223/CarWithin")!
     private static let releasesURL = projectURL.appendingPathComponent("releases")
     private static let authorURL = URL(string: "https://v.douyin.com/x64M2NbYj0A/")!
     private var lines: [String] = []
@@ -540,12 +545,18 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         heroStack.backgroundColor = .secondarySystemGroupedBackground
         heroStack.layer.cornerRadius = 24; heroStack.layer.cornerCurve = .continuous
         let stack = UIStackView(arrangedSubviews: [heroStack])
+        // 春风车况卡片：仅在登录且开关打开时显示（设置页「车辆 → 车况设置」开启）
+        vehicleCardSection.axis = .vertical; vehicleCardSection.spacing = 8
+        vehicleCardSection.addArrangedSubview(vehicleCardView)
+        vehicleCardView.onRefresh = { [weak self] in self?.refreshVehicleCard() }
+        stack.addArrangedSubview(vehicleCardSection)
         configureSettingsControls()
         if #available(iOS 17.0, *) {
             registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _: UITraitCollection) in self.applyAppearance() }
         }
         applyAppearance()
         refreshVideoOutputSummary()
+        reloadVehicleCard()
 
         startButton.configuration = .filled(); startButton.setTitle(CWL("启动本机 CarPlay"), for: .normal)
         startButton.addTarget(self, action: #selector(toggleReceiver), for: .touchUpInside)
@@ -1076,6 +1087,53 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private func reloadVisibleSettings() {
         (settingsNavigation?.topViewController as? SettingsPageController)?.reload()
     }
+
+    // MARK: - 春风车况主页卡片
+    /// 开关打开且有 Token 时才显示卡片；否则从主页移除。
+    private func reloadVehicleCard() {
+        let visible = CfMotoApi.isVehicleCardEnabled() && CfMotoApi.hasToken()
+        vehicleCardSection.isHidden = !visible
+        if visible {
+            vehicleCardView.data = CfMotoApi.loadCache()
+            // 后台合成场景（影棚渐变 + 石雕字 + 车），缓存到 App Group
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let scene = SceneComposer.getScene("card", car: CfMotoApi.getCarImage(), stamp: CfMotoApi.carStamp())
+                DispatchQueue.main.async { self?.vehicleCardView.scene = scene }
+            }
+            if vehicleCardView.data == nil { refreshVehicleCard() }
+        }
+    }
+
+    /// 拉取车况 + 官方车图（仅首次/换账号），刷新主页卡片并通知 Widget。
+    private func refreshVehicleCard() {
+        guard CfMotoApi.hasToken() else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                _ = try CfMotoApi.fetchVehicleData()
+                // 车图只在本地无图时拉一次，避免每次刷新费流量
+                if CfMotoApi.getCarImage() == nil { _ = CfMotoApi.refreshCarImage() }
+                let data = CfMotoApi.loadCache()
+                let scene = SceneComposer.getScene("card", car: CfMotoApi.getCarImage(), stamp: CfMotoApi.carStamp())
+                DispatchQueue.main.async {
+                    self?.vehicleCardView.data = data
+                    self?.vehicleCardView.scene = scene
+                }
+                Self.reloadVehicleWidgets()
+            } catch {
+                DispatchQueue.main.async {
+                    self?.vehicleCardView.data = CfMotoApi.loadCache()
+                }
+            }
+        }
+    }
+
+    /// 通知桌面 Widget 刷新（App Group 数据已写入，reload all timelines）。
+    static func reloadVehicleWidgets() {
+        if #available(iOS 14.0, *) {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
     private func updateVideoAspect() {
         antBMS.recordingVehicleName = headUnitOutput.selectedTitle
         if let profile = outputMode.zeehoProfile {
@@ -2565,6 +2623,11 @@ extension ReceiverViewController {
 
     private func aboutLinks() -> [SettingsRow] {
         [
+            .action(CWL(checkingForUpdates ? "正在检查更新…" : "检查更新"), icon: ("arrow.triangle.2.circlepath", .systemBlue), detail: {
+                CWL("当前版本 {1}", [String(describing: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-")])
+            }) { [unowned self] in
+                self.checkForUpdates(manual: true)
+            },
             .externalLink(CWL("GitHub 项目"), icon: ("chevron.left.forwardslash.chevron.right", .systemIndigo)) {
                 UIApplication.shared.open(Self.projectURL)
             },
@@ -2622,8 +2685,6 @@ extension ReceiverViewController {
     }
 
     private func checkForUpdates(manual: Bool = true) {
-        // 本发行版为独立修改版，禁用检测更新，避免提示更新到上游原项目 App。
-        return
         guard UIApplication.shared.applicationState == .active, !checkingForUpdates else { return }
         if !manual {
             guard canAutomaticallyCheckUpdates, AppUpdatePolicy().shouldCheck() else { return }
@@ -3022,7 +3083,51 @@ extension ReceiverViewController {
             }
             let footer = running ? CWL("停止 CarPlay 后可更换图标。") : CWL("图片会居中裁成正方形，下次启动 CarPlay 时生效。")
             sections.append(SettingsSection(CWL("CarPlay 车辆按钮"), footer: footer, button))
+
+            // 春风车况（主页卡片 + 桌面 Widget，共用 App Group 数据）
+            let showVehicle = UISwitch()
+            showVehicle.isOn = CfMotoApi.isVehicleCardEnabled()
+            showVehicle.addTarget(self, action: #selector(vehicleCardSwitchChanged(_:)), for: .valueChanged)
+            var vehicleRows: [SettingsRow] = [
+                .control(CWL("主页显示车况卡片"), icon: ("gauge.badge.plus", .systemTeal), showVehicle),
+                .action(CWL(CfMotoApi.hasToken() ? "更换账号 / 管理 Token" : "登录 / 粘贴 Token"), icon: ("person.badge.key", .systemBlue)) { [unowned self] in
+                    self.presentVehicleLogin()
+                },
+                .action(CWL("修改车名"), icon: ("pencil", .systemOrange)) { [unowned self] in
+                    VehicleSettings.presentRename(from: self) { [weak self] in
+                        self?.reloadVehicleCard(); self?.reloadVisibleSettings()
+                    }
+                },
+            ]
+            if CfMotoApi.hasToken() {
+                vehicleRows.append(.action(CWL("立即刷新车况"), icon: ("arrow.clockwise", .systemGreen)) { [unowned self] in
+                    self.refreshVehicleCard()
+                })
+            }
+            let vehicleFooter = CWL("登录春风账号后，主页会显示车况卡片；桌面添加 CarWithin 小组件即可查看 4×2 / 4×4 车况。车图仅在登录时拉取一次。")
+            sections.append(SettingsSection(CWL("春风车况"), footer: vehicleFooter, vehicleRows))
             return sections
+        }
+    }
+
+    @objc private func vehicleCardSwitchChanged(_ sender: UISwitch) {
+        CfMotoApi.setVehicleCardEnabled(sender.isOn)
+        reloadVehicleCard()
+        if sender.isOn && !CfMotoApi.hasToken() {
+            presentVehicleLogin()
+        }
+    }
+
+    private func presentVehicleLogin() {
+        VehicleSettings.presentLogin(from: self) { [weak self] in
+            guard let self else { return }
+            CfMotoApi.setVehicleCardEnabled(true)
+            // 登录/换账号：拉车况 + 官方车图（一次），再刷新卡片
+            DispatchQueue.global(qos: .userInitiated).async {
+                _ = CfMotoApi.refreshCarImage()
+                self.refreshVehicleCard()
+            }
+            DispatchQueue.main.async { self.reloadVehicleCard(); self.reloadVisibleSettings() }
         }
     }
 
@@ -3608,7 +3713,8 @@ extension ReceiverViewController {
     fileprivate func aboutPage() -> SettingsPageController {
         page(CWL("关于")) { [unowned self] in
             [
-                SettingsSection([.view(self.aboutIdentityCard())])
+                SettingsSection([.view(self.aboutIdentityCard())]),
+                SettingsSection(CWL("更新"), self.aboutLinks())
             ]
         }
     }
@@ -3629,7 +3735,7 @@ extension ReceiverViewController {
             icon.heightAnchor.constraint(equalTo: icon.widthAnchor)
         ])
         let name = UILabel()
-        name.text = "CarWithin"
+        name.text = "CFMOTO CarWithin"
         name.font = .preferredFont(forTextStyle: .title2)
         name.adjustsFontForContentSizeCategory = true
         name.accessibilityTraits.insert(.header)

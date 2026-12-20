@@ -1,4 +1,4 @@
-name: Build iOS (450CLC)
+name: Build iOS (450CLC + Vehicle Widget)
 
 on:
   workflow_dispatch:
@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - 'App/**'
+      - 'Widget/**'
       - 'Sources/**'
       - 'Tools/**'
       - 'TDSCarKit.xcodeproj/**'
@@ -19,26 +20,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # 工程为无依赖生成式工程，generate_project.py 依赖 macOS 自带的 plutil。
-      # 源码不含 Apple 签名材料与 CarPlay 配件认证身份，故按官方 SOURCE-BUILD.md 做 unsigned arm64 Release 构建。
+      # 生成式无依赖工程，generate_project.py 依赖 macOS 自带 plutil。
+      # 源码不含签名材料，按 SOURCE-BUILD.md 做 unsigned arm64 Release 构建。
       - name: Generate Xcode project
         run: python3 Tools/generate_project.py
+        env:
+          TDS_BUNDLE_IDENTIFIER: com.hanlinzhou.SameDeviceCarPlayPoC
 
-      - name: Build unsigned iOS app
+      - name: Build unsigned iOS app (with Vehicle Widget)
         run: |
           xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit \
             -configuration Release -sdk iphoneos \
             CODE_SIGNING_ALLOWED=NO \
-            PRODUCT_BUNDLE_IDENTIFIER=com.hanlinzhou.SameDeviceCarPlayPoC \
             -derivedDataPath build/source \
             build
 
-      # 把未签名的 .app 打成标准 IPA（Payload/TDSCarKit.app + zip）。
+      # 把未签名的 .app（含 PlugIns/VehicleWidget.appex）打成标准 IPA。
       - name: Package unsigned IPA
         run: |
           set -euo pipefail
           APP="build/source/Build/Products/Release-iphoneos/TDSCarKit.app"
           test -d "$APP" || { echo "找不到 $APP"; exit 1; }
+          echo "=== PlugIns ==="
+          ls -la "$APP/PlugIns" 2>/dev/null || echo "警告: 未找到 PlugIns（Widget 可能未嵌入）"
           VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")
           rm -rf Payload && mkdir Payload
           cp -R "$APP" Payload/
