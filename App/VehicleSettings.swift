@@ -8,7 +8,7 @@ enum VehicleSettings {
     static func presentLogin(from host: UIViewController, completion: (() -> Void)? = nil) {
         let sheet = UIAlertController(title: "春风车况登录", message: "选择登录方式", preferredStyle: .actionSheet)
         sheet.popoverPresentationController?.sourceView = host.view
-        sheet.popoverPresentationController?.sourceRect = CGPoint(x: host.view.bounds.midX, y: host.view.bounds.midY)
+        sheet.popoverPresentationController?.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.midY, width: 1, height: 1)
         sheet.addAction(UIAlertAction(title: "手机号 + 密码登录", style: .default) { _ in
             presentPasswordLogin(from: host, completion: completion)
         })

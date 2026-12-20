@@ -72,13 +72,13 @@ final class VehicleCardView: UIView {
         let rideH: CGFloat = 56
         let rideY = y - rideH
         c.setFillColor(UIColor(white: 1, alpha: 0.045).cgColor)
-        c.fill(UIBezierPath(roundedRect: CGRect(x: pad, y: rideY, width: W - 2*pad, height: rideH), cornerRadius: 12).cgPath)
+        UIBezierPath(roundedRect: CGRect(x: pad, y: rideY, width: W - 2*pad, height: rideH), cornerRadius: 12).fill()
         drawText("最近骑行  LAST RIDE", CGRect(x: pad + 8, y: rideY + 6, width: 180, height: 12), size: 8, color: ink3)
         drawText(Self.shortDate(d.rideDate), CGRect(x: W - pad - 110, y: rideY + 6, width: 102, height: 12),
                  size: 9, color: ink2, align: .right)
         drawText(d.rideDate.isEmpty ? "—" : d.rideDistance,
                  CGRect(x: pad + 8, y: rideY + 24, width: 90, height: 26), size: 24, color: gold, light: true)
-        drawText(" km", CGRect(x: pad + 8 + Self.textWidth(d.rideDistance, 24, light: true), y: rideY + 34, width: 30, height: 14), size: 9, color: ink2)
+        drawText(" km", CGRect(x: pad + 8 + textWidth(d.rideDistance, 24, light: true), y: rideY + 34, width: 30, height: 14), size: 9, color: ink2)
         drawText(d.rideDate.isEmpty ? "暂无骑行记录" : (d.rideAddr.isEmpty ? "—" : d.rideAddr),
                  CGRect(x: pad + 110, y: rideY + 32, width: W - 2*pad - 120, height: 18), size: 10, color: ink2)
         y = rideY - 8
@@ -102,7 +102,7 @@ final class VehicleCardView: UIView {
         // 续航（左对齐）
         drawText("续航  RANGE", CGRect(x: pad, y: rowY, width: colW, height: 12), size: 8, color: ink3)
         drawText(d.mileage.isEmpty ? "—" : d.mileage, CGRect(x: pad, y: rowY + 14, width: colW, height: 34), size: 32, color: ink, light: true)
-        drawText(" km", CGRect(x: pad + Self.textWidth(d.mileage, 32, light: true) + 2, y: rowY + 36, width: 30, height: 14), size: 9, color: ink2)
+        drawText(" km", CGRect(x: pad + textWidth(d.mileage, 32, light: true) + 2, y: rowY + 36, width: 30, height: 14), size: 9, color: ink2)
         sep(pad + colW)
         // 油量（居中）
         let oil = d.isFuel ? "\(d.remainingOil)/\(d.totalOilNum)" : "\(d.soc)%"
@@ -132,7 +132,7 @@ final class VehicleCardView: UIView {
     private func drawOdometer(_ value: String, x: CGFloat, y: CGFloat) {
         let odo = value.isEmpty ? "0" : value
         let intPart = String(odo.split(separator: ".").first ?? Substring("0"))
-        let digits = Array(intPart.suffix(4).leftPadded(to: 4))
+        let digits = Array(String(intPart.suffix(4)).leftPadded(to: 4))
         let dec = odo.contains(".") ? String(Array(odo.split(separator: ".").last ?? Substring("0")).first ?? Character("0")) : "0"
         var cx = x
         for ch in digits {
@@ -146,7 +146,7 @@ final class VehicleCardView: UIView {
     private func cell(_ ch: String, _ x: CGFloat, _ y: CGFloat, color: UIColor) {
         guard let c = UIGraphicsGetCurrentContext() else { return }
         c.setFillColor(UIColor(white: 1, alpha: 0.08).cgColor)
-        c.fill(UIBezierPath(roundedRect: CGRect(x: x, y: y, width: 20, height: 24), cornerRadius: 4).cgPath)
+        UIBezierPath(roundedRect: CGRect(x: x, y: y, width: 20, height: 24), cornerRadius: 4).fill()
         drawText(ch == " " ? "" : ch, CGRect(x: x, y: y + 2, width: 20, height: 20), size: 15, color: color, bold: true, align: .center)
     }
     static func shortDate(_ s: String) -> String {
