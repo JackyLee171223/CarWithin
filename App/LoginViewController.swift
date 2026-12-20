@@ -6,7 +6,7 @@ final class LoginViewController: UIViewController, UITextFieldDelegate {
 
     var completion: (() -> Void)?
 
-    private var tab = 0  // 0=密码登录, 1=粘贴 Token
+    private var loginTab = 0  // 0=密码登录, 1=粘贴 Token
     private let titleLabel = UILabel()
     private let tabPassword = UIButton(type: .system)
     private let tabToken = UIButton(type: .system)
@@ -26,7 +26,7 @@ final class LoginViewController: UIViewController, UITextFieldDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        tab = CfMotoApi.getToken().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0 : 1
+        loginTab = CfMotoApi.getToken().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0 : 1
 
         titleLabel.text = "春风车况登录"
         titleLabel.font = .systemFont(ofSize: 17, weight: .bold)
@@ -97,28 +97,28 @@ final class LoginViewController: UIViewController, UITextFieldDelegate {
         tf.delegate = self
     }
 
-    @objc private func selectPassword() { tab = 0; updateTab() }
-    @objc private func selectToken() { tab = 1; updateTab() }
+    @objc private func selectPassword() { loginTab = 0; updateTab() }
+    @objc private func selectToken() { loginTab = 1; updateTab() }
 
     private func updateTab() {
         errorLabel.text = nil
-        phoneField.isHidden = tab != 0
-        passwordField.isHidden = tab != 0
-        tokenField.isHidden = tab != 1
-        hintLabel.text = tab == 0
+        phoneField.isHidden = loginTab != 0
+        passwordField.isHidden = loginTab != 0
+        tokenField.isHidden = loginTab != 1
+        hintLabel.text = loginTab == 0
             ? "使用春风 App 注册手机号与登录密码（非短信验证码）。"
             : "从抓包工具复制完整 Cookie 整串粘贴，需包含 ticket 和 user_id。"
-        tabPassword.tintColor = tab == 0 ? accent : sub
-        tabToken.tintColor = tab == 1 ? accent : sub
-        tabPassword.titleLabel?.font = .systemFont(ofSize: 15, weight: tab == 0 ? .semibold : .regular)
-        tabToken.titleLabel?.font = .systemFont(ofSize: 15, weight: tab == 1 ? .semibold : .regular)
+        tabPassword.tintColor = loginTab == 0 ? accent : sub
+        tabToken.tintColor = loginTab == 1 ? accent : sub
+        tabPassword.titleLabel?.font = .systemFont(ofSize: 15, weight: loginTab == 0 ? .semibold : .regular)
+        tabToken.titleLabel?.font = .systemFont(ofSize: 15, weight: loginTab == 1 ? .semibold : .regular)
     }
 
     @objc private func cancelTapped() { dismiss(animated: true) }
 
     @objc private func okTapped() {
         errorLabel.text = nil
-        if tab == 1 {
+        if loginTab == 1 {
             let token = tokenField.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !token.isEmpty else { errorLabel.text = "Token 不能为空"; return }
             CfMotoApi.saveToken(token)
