@@ -87,7 +87,8 @@ enum SceneComposer {
         let sz: CGFloat = 300
         let word = "CFMOTO"
         let base = UIFont.systemFont(ofSize: sz, weight: .bold)
-        let font = UIFont(descriptor: base.fontDescriptor.withSymbolicTraits(.traitBold, .traitItalic) ?? base.fontDescriptor, size: sz)
+        let traits: UIFontDescriptor.SymbolicTraits = [.traitBold, .traitItalic]
+        let font = UIFont(descriptor: base.fontDescriptor.withSymbolicTraits(traits) ?? base.fontDescriptor, size: sz)
         let dep = max(1, Int(sz * 0.06))
         let tw = (word as NSString).size(withAttributes: [.font: font]).width
         let lw = Int(tw + CGFloat(dep) * 1.2 + sz * 0.08)
