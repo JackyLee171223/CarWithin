@@ -123,8 +123,10 @@ common = {
 'ENABLE_DEBUG_DYLIB':'NO', 'ENABLE_USER_SCRIPT_SANDBOXING':'YES', 'ENABLE_APP_SANDBOX':'NO',
 'LD_RUNPATH_SEARCH_PATHS':'$(inherited) @executable_path/Frameworks',
 }
+# Widget bundle id 必须以主 App bundle id 为前缀（iOS 嵌入校验）。
+widget_bundle = os.environ.get('TDS_BUNDLE_IDENTIFIER', 'local.tds.carkit') + '.VehicleWidget'
 widget_common = {
-'PRODUCT_NAME':'VehicleWidget', 'PRODUCT_BUNDLE_IDENTIFIER':'local.tds.carkit.VehicleWidget', 'SWIFT_VERSION':'5.0',
+'PRODUCT_NAME':'VehicleWidget', 'PRODUCT_BUNDLE_IDENTIFIER':widget_bundle, 'SWIFT_VERSION':'5.0',
 'IPHONEOS_DEPLOYMENT_TARGET':'16.0', 'TARGETED_DEVICE_FAMILY':'1,2',
 'SDKROOT':'iphoneos','SUPPORTED_PLATFORMS':'iphoneos iphonesimulator',
 'INFOPLIST_FILE':'Widget/Info.plist', 'GENERATE_INFOPLIST_FILE':'NO',
