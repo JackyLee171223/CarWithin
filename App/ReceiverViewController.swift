@@ -1101,7 +1101,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 self.presentVehicleLogin()
             },
             .action(CWL("修改车名"), icon: ("pencil", .systemOrange)) { [unowned self] in
-                VehicleSettings.presentRename(from: self) { [weak self] in
+                VehicleSettings.presentRename(from: settingsNavigation ?? self) { [weak self] in
                     self?.reloadVehicleCard(); self?.reloadVisibleSettings()
                 }
             }
@@ -2812,7 +2812,7 @@ extension ReceiverViewController {
                     .control(CWL("驾驶位"), icon: ("steeringwheel", .systemTeal), driveControl),
                     .page(CWL("车辆"), icon: ("car.fill", .systemTeal)) { [unowned self] in self.vehiclePage() }
                 ]),
-                SettingsSection(CWL("春风车况"), footer: CWL("显示主页车况卡片；桌面添加 CarWithin 小组件查看 4×2 / 4×4 车况。"), self.vehicleQuickRows()),
+                SettingsSection(CWL("春风车况"), footer: CWL("登录春风账号后，主页显示车况卡片；桌面小组件需使用带 Widget 的安装包。"), self.vehicleQuickRows()),
                 SettingsSection(CWL("后台与画中画"), footer: CWL("锁屏前，请在 iPhone「设置 › 通用 › CarPlay › CarWithin」中打开「锁定时允许 CarPlay」。后台运行会增加耗电。画中画仅显示实时画面。离开 App 时自动开启需打开 iPhone「设置 › 通用 › 画中画」中的自动选项。"), [
                     .control(CWL("锁屏与后台继续运行"), icon: ("lock.fill", .systemPurple), keepAliveSwitch),
                     .control(CWL("画中画开启时机"), icon: ("pip.fill", .systemIndigo), pictureInPictureTiming)
@@ -3101,29 +3101,7 @@ extension ReceiverViewController {
             }
             let footer = running ? CWL("停止 CarPlay 后可更换图标。") : CWL("图片会居中裁成正方形，下次启动 CarPlay 时生效。")
             sections.append(SettingsSection(CWL("CarPlay 车辆按钮"), footer: footer, button))
-
-            // 春风车况（主页卡片 + 桌面 Widget，共用 App Group 数据）
-            let showVehicle = UISwitch()
-            showVehicle.isOn = CfMotoApi.isVehicleCardEnabled()
-            showVehicle.addTarget(self, action: #selector(vehicleCardSwitchChanged(_:)), for: .valueChanged)
-            var vehicleRows: [SettingsRow] = [
-                .control(CWL("主页显示车况卡片"), icon: ("gauge.badge.plus", .systemTeal), showVehicle),
-                .action(CWL(CfMotoApi.hasToken() ? "更换账号 / 管理 Token" : "登录 / 粘贴 Token"), icon: ("person.badge.key", .systemBlue)) { [unowned self] in
-                    self.presentVehicleLogin()
-                },
-                .action(CWL("修改车名"), icon: ("pencil", .systemOrange)) { [unowned self] in
-                    VehicleSettings.presentRename(from: self) { [weak self] in
-                        self?.reloadVehicleCard(); self?.reloadVisibleSettings()
-                    }
-                },
-            ]
-            if CfMotoApi.hasToken() {
-                vehicleRows.append(.action(CWL("立即刷新车况"), icon: ("arrow.clockwise", .systemGreen)) { [unowned self] in
-                    self.refreshVehicleCard()
-                })
-            }
-            let vehicleFooter = CWL("登录春风账号后，主页会显示车况卡片；桌面添加 CarWithin 小组件即可查看 4×2 / 4×4 车况。车图仅在登录时拉取一次。")
-            sections.append(SettingsSection(CWL("春风车况"), footer: vehicleFooter, vehicleRows))
+            // 春风车况相关设置统一放在设置一级菜单「春风车况」，此处不再重复入口。
             return sections
         }
     }
@@ -3137,7 +3115,9 @@ extension ReceiverViewController {
     }
 
     private func presentVehicleLogin() {
-        VehicleSettings.presentLogin(from: self) { [weak self] in
+        // 设置页本身是被 present 出来的 navigation，弹窗必须从它（而非被遮住的 self）弹，
+        // 否则 present 会被系统丢弃，表现为「登录点不开」。与全项目其它弹窗保持一致。
+        VehicleSettings.presentLogin(from: settingsNavigation ?? self) { [weak self] in
             guard let self else { return }
             CfMotoApi.setVehicleCardEnabled(true)
             // 登录/换账号：拉车况 + 官方车图（一次），再刷新卡片
