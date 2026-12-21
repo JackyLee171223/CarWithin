@@ -12,7 +12,7 @@ enum CfMotoApi {
     static let ua = "MOBILE|Android|12|KLICEN_APP|5.9.13| (Linux; U; Android 13; REDMI K60 PRO)|1080*2588||100"
 
     /// App Group：主 App 与 Widget 共享 UserDefaults / 文件。
-    static let appGroup = "group.local.tds.carkit.cfvehicle"
+    static let appGroup = "group.com.cfmoto.carwithin.cfvehicle"
     static let prefs = UserDefaults(suiteName: appGroup) ?? .standard
 
     private enum K {

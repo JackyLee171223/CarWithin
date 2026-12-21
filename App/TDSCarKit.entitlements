@@ -6,7 +6,7 @@
 	<true/>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.local.tds.carkit.cfvehicle</string>
+		<string>group.com.cfmoto.carwithin.cfvehicle</string>
 	</array>
 </dict>
 </plist>

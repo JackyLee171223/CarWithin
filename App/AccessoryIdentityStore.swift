@@ -4,10 +4,10 @@ import Security
 /// Imports a local test identity once, then keeps it in this device's Keychain.
 /// It makes a best-effort attempt to remove the raw private-key staging file.
 enum AccessoryIdentityStore {
-    private static let service = "local.tds.carkit.mfi-identity"
+    private static let service = "com.cfmoto.carwithin.mfi-identity"
     private static let chainAccount = "certificate-chain"
     private static let leafAccount = "leaf-certificate"
-    private static let keyTag = Data("local.tds.carkit.mfi-identity.private-key".utf8)
+    private static let keyTag = Data("com.cfmoto.carwithin.mfi-identity.private-key".utf8)
     private static let maximumIdentityFileSize = 65_536
 
     static func load() throws -> AccessoryIdentity {

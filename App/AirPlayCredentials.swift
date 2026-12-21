@@ -22,7 +22,7 @@ enum WiFiCredentials {
 
     private static func query(_ ssid: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "local.tds.carkit.wifi",
+         kSecAttrService as String: "com.cfmoto.carwithin.wifi",
          kSecAttrAccount as String: ssid]
     }
     static func password(for ssid: String) throws -> String? {
@@ -72,7 +72,7 @@ final class AirPlayCredentials {
     private func pairingQuery(_ identifier: String) -> [String: Any] {
         let account = SHA256.hash(data: Data(identifier.utf8)).map { String(format: "%02x", $0) }.joined()
         return [kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: "local.tds.carkit.controllers", kSecAttrAccount as String: account]
+                kSecAttrService as String: "com.cfmoto.carwithin.controllers", kSecAttrAccount as String: account]
     }
     func controller(_ identifier: String) throws -> Curve25519.Signing.PublicKey? {
         var query = pairingQuery(identifier); query[kSecReturnData as String] = true
@@ -96,7 +96,7 @@ final class AirPlayCredentials {
     }
     init() throws {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "local.tds.carkit.airplay", kSecAttrAccount as String: "identity"]
+            kSecAttrService as String: "com.cfmoto.carwithin.airplay", kSecAttrAccount as String: "identity"]
         var lookup = query; lookup[kSecReturnData as String] = true
         var result: CFTypeRef?
         let status = SecItemCopyMatching(lookup as CFDictionary, &result)

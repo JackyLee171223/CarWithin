@@ -40,7 +40,7 @@ jobs:
       - name: Generate Xcode project
         run: python3 Tools/generate_project.py
         env:
-          TDS_BUNDLE_IDENTIFIER: com.hanlinzhou.SameDeviceCarPlayPoC
+          TDS_BUNDLE_IDENTIFIER: com.cfmoto.carwithin
 
       - name: Build unsigned iOS app (with Vehicle Widget)
         run: |
