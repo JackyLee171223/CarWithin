@@ -621,7 +621,8 @@ class MainActivity : ComponentActivity() {
                                                 }
                                                 checking = false
                                                 if (r == null) updateMsg = "检查更新失败，请检查网络后重试"
-                                                else release = r
+                                                else if (UpdateChecker.isNewer(r.tag, BuildConfig.VERSION_NAME)) release = r
+                                                else updateMsg = "已是最新版本（${BuildConfig.VERSION_NAME}）"
                                             }
                                         }
                                     }

@@ -58,6 +58,41 @@ object UpdateChecker {
         return Release(tag, o.optString("name", tag), o.optString("body", ""), apkUrl, apkName, size)
     }
 
+    /**
+     * 判断远端 release 是否真的比当前版本新。
+     * tag 形如 v1.4.0 / 1.4.0，忽略前导 v/V 与 -beta 等后缀，按数字段逐位比较。
+     * 相等或更低一律返回 false —— 避免当前版本就等于 latest 时仍误弹“发现新版本”。
+     */
+    fun isNewer(releaseTag: String, currentVersion: String): Boolean {
+        fun parse(v: String): IntArray {
+            val s = v.trim().trimStart('v', 'V')
+            val segs = mutableListOf<Int>()
+            val sb = StringBuilder()
+            for (ch in s) {
+                when {
+                    ch.isDigit() -> sb.append(ch)
+                    ch == '.' -> {
+                        if (sb.length == 0) break
+                        segs.add(sb.toString().toIntOrNull() ?: 0)
+                        sb.setLength(0)
+                    }
+                    else -> break // 遇到 -beta / +build 等后缀即截断
+                }
+            }
+            if (sb.isNotEmpty()) segs.add(sb.toString().toIntOrNull() ?: 0)
+            return if (segs.isEmpty()) intArrayOf(0) else segs.toIntArray()
+        }
+        val remote = parse(releaseTag)
+        val local = parse(currentVersion)
+        val n = maxOf(remote.size, local.size)
+        for (i in 0 until n) {
+            val r = if (i < remote.size) remote[i] else 0
+            val l = if (i < local.size) local[i] else 0
+            if (r != l) return r > l
+        }
+        return false
+    }
+
     /** 用系统下载器下载 APK，完成后由 DownloadCompleteReceiver 拉起安装。 */
     fun download(ctx: Context, release: Release) {
         val url = release.apkUrl ?: run {
