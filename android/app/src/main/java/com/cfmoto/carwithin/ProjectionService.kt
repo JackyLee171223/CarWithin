@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.ComponentName
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -57,6 +58,8 @@ internal data class ProjectionState(
     val vendorName: String = VendorDetector.name(VendorDetector.MODE_OPLUS),
     val vendorAuto: Boolean = true,
     val logs: List<String> = emptyList(),
+    // 日志功能开关：关闭后不收集日志、设置页不显示日志项（关于页连点 logo 3 次可重开）。
+    val logsEnabled: Boolean = true,
     // Car+ 画面四边边距（输出坐标像素），用于春风圆屏等需要往里缩画面的场景。
     val marginLeft: Int = 0,
     val marginTop: Int = 0,
@@ -69,6 +72,23 @@ internal data class ProjectionState(
     val offsetY: Int = 0,
     // 自动连接：开启后 App 启动自动开 CarLife、扫描并连接仪表（60 秒窗口）。
     val autoConnect: Boolean = false,
+    // 通知气泡投屏配置。
+    val notificationEnabled: Boolean = false,
+    val notificationAuthorized: Boolean = false,
+    val notificationFontSize: Int = 26,
+    val notificationTextColor: Int = 0xFFFFFFFF.toInt(),
+    val notificationBgColor: Int = 0xFF141824.toInt(),
+    val notificationBgAlpha: Int = 230,
+    val notificationWidth: Int = 470,
+    val notificationX: Int = 24,
+    val notificationY: Int = 56,
+    val notificationDuration: Int = 6,
+    val notificationWhitelist: Set<String> = emptySet(),
+    val notificationStackEnabled: Boolean = false,
+    val notificationStackCount: Int = 3,
+    val notificationVisibleSlots: Int = 3,
+    val notificationScreenPreview: Boolean = false,
+    val notificationListenerStatus: String = "未连接",
 )
 
 class ProjectionService : Service() {
@@ -111,6 +131,10 @@ class ProjectionService : Service() {
     override fun onCreate() {
         super.onCreate()
 
+        // 通知气泡：从独立 SharedPreferences 读入，供投屏帧管线与设置页共用。
+        NotificationBubble.init(this)
+        syncNotificationState()
+
         val savedModel = InstrumentModel.entries.find { it.name == settings.getString("model", null) }
         val savedMargins = intArrayOf(
             settings.getInt("margin_l", 0), settings.getInt("margin_t", 0),
@@ -129,7 +153,8 @@ class ProjectionService : Service() {
                 zoom = savedZoom,
                 offsetX = savedOffsetX,
                 offsetY = savedOffsetY,
-                autoConnect = settings.getBoolean("auto_connect", false))
+                autoConnect = settings.getBoolean("auto_connect", false),
+                logsEnabled = settings.getBoolean("logs_enabled", true))
         }
         // 边距、缩放与位移必须同时写入预览渲染器，否则投送画面里的值恒为默认（旧版 bug）。
         preview.setMargins(savedMargins[0], savedMargins[1], savedMargins[2], savedMargins[3])
@@ -209,6 +234,145 @@ class ProjectionService : Service() {
         record("自动连接已" + if (enabled) "开启" else "关闭")
         if (enabled && !state.value.carLifeRunning && route == null && !autoStartDone) {
             maybeAutoStart()
+        }
+    }
+
+    /** 把 NotificationBubble 的当前配置同步到 UI 状态。 */
+    private fun syncNotificationState() {
+        val c = NotificationBubble.config
+        mutableState.update {
+            it.copy(
+                notificationEnabled = c.enabled,
+                notificationFontSize = c.fontSize,
+                notificationTextColor = c.textColor,
+                notificationBgColor = c.bgColor,
+                notificationBgAlpha = c.bgAlpha,
+                notificationWidth = c.bubbleWidth,
+                notificationX = c.posX,
+                notificationY = c.posY,
+                notificationDuration = c.durationSec,
+                notificationWhitelist = c.whitelist,
+                notificationStackEnabled = c.stackEnabled,
+                notificationStackCount = c.stackCount,
+                notificationVisibleSlots = NotificationBubble.visibleSlots(),
+                notificationScreenPreview = NotificationBubble.screenPreview,
+                notificationListenerStatus = NotificationBubble.listenerStatus,
+                notificationAuthorized = isNotificationAuthorized(),
+            )
+        }
+    }
+
+    /** 是否已获得系统通知使用权。 */
+    internal fun isNotificationAuthorized(): Boolean {
+        val enabled = android.provider.Settings.Secure.getString(
+            contentResolver, "enabled_notification_listeners"
+        ) ?: return false
+        // 部分 ROM 存的是短格式（pkg/.Service）而非完整扁平名，做兼容匹配。
+        return enabled.split(":").any { entry ->
+            entry.startsWith(packageName, ignoreCase = true) &&
+                entry.endsWith("NotificationForwardService", ignoreCase = true)
+        }
+    }
+
+    /** 通知页每次可见时刷新授权状态（用户可能刚从系统设置返回）。 */
+    internal fun refreshNotificationAuthorized() {
+        syncNotificationState()
+        // 覆盖安装 / 系统重启后，通知监听服务的绑定常常不会自动恢复；
+        // 主动请求系统重新绑定一次，避免"设置里显示已授权、实际却收不到通知"。
+        rebindNotificationListener()
+    }
+
+    /** 设置页「重新绑定」按钮：强制请求一次系统绑定，不受 30 秒限频影响。 */
+    internal fun forceRebindNotification() {
+        rebindNotificationListener(force = true)
+    }
+
+    private var lastRebindAt = 0L
+
+    /**
+     * 请求系统重新绑定通知监听服务（未授权时系统会自动忽略）。
+     * 系统对 requestRebind 有退避/限频，调用过密反而会被判定为滥用而拒绝绑定；
+     * 这里 30 秒内最多一次，且监听服务已连上就不再打扰系统。
+     */
+    private fun rebindNotificationListener(force: Boolean = false) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val now = SystemClock.elapsedRealtime()
+        if (!force && now - lastRebindAt < 30_000L) return
+        if (!force && NotificationBubble.listenerConnected) return
+        lastRebindAt = now
+        try {
+            android.service.notification.NotificationListenerService.requestRebind(
+                ComponentName(this, NotificationForwardService::class.java))
+            NotificationBubble.note("已请求系统重新绑定（授权=" + isNotificationAuthorized() + "）")
+            record("已请求系统重新绑定通知监听服务")
+        } catch (t: Throwable) {
+            NotificationBubble.note("通知监听重绑失败：" + (t.message ?: t.javaClass.simpleName))
+            record("通知监听重绑失败：" + (t.message ?: t.javaClass.simpleName))
+        }
+    }
+
+    internal fun setNotificationEnabled(enabled: Boolean) {
+        // 气泡是独立叠加在 544×512 编码画布上的一层，坐标只由 X/Y 决定，
+        // 与边距/缩放/位移只作用于 CarLife 画面的合成完全无关，这里不做任何位置干预。
+        NotificationBubble.update(enabled = enabled)
+        if (enabled) rebindNotificationListener()
+        syncNotificationState()
+        record("通知气泡投屏已" + if (enabled) "开启" else "关闭")
+    }
+
+    internal fun setNotificationFont(size: Int, color: Int) {
+        NotificationBubble.update(fontSize = size, textColor = color)
+        syncNotificationState()
+    }
+
+    internal fun setNotificationBg(color: Int, alpha: Int) {
+        NotificationBubble.update(bgColor = color, bgAlpha = alpha)
+        syncNotificationState()
+    }
+
+    internal fun setNotificationLayout(width: Int, x: Int, y: Int, duration: Int) {
+        NotificationBubble.update(bubbleWidth = width, posX = x, posY = y, durationSec = duration)
+        syncNotificationState()
+    }
+
+    internal fun setNotificationWhitelist(pkgs: Set<String>) {
+        NotificationBubble.update(whitelist = pkgs)
+        syncNotificationState()
+        record("通知白名单已更新：${pkgs.size} 个应用")
+    }
+
+    /** 堆叠通知：同屏显示 1–5 条同样式气泡，逐行下排；超过条数顶掉最旧一条。 */
+    internal fun setNotificationStack(enabled: Boolean, count: Int) {
+        NotificationBubble.update(stackEnabled = enabled, stackCount = count)
+        syncNotificationState()
+        record("堆叠通知已" + (if (enabled) "开启（同屏 ${NotificationBubble.config.stackCount} 条）" else "关闭"))
+    }
+
+    /** 发一条测试气泡，验证位置/字号/滚动效果。 */
+    internal fun testNotificationBubble() {
+        NotificationBubble.postTest()
+    }
+
+    /**
+     * 诊断：把设置页「实时预览」里的示例消息真实投到仪表投屏帧（常驻、不过期）。
+     * 绕过通知监听服务，用来一锤定音区分"绘制链路不通"和"系统没送通知"。
+     * 开启后 3 秒 / 10 秒各记一条叠加帧数，导出日志即可确认帧管线确实画了气泡。
+     */
+    internal fun setNotificationScreenPreview(enabled: Boolean) {
+        val before = NotificationBubble.drawCount
+        NotificationBubble.screenPreview = enabled
+        NotificationBubble.drawCount = 0L
+        syncNotificationState()
+        record(if (enabled) "预览消息真实投屏已开启（常驻示例气泡，绕过通知监听）"
+               else "预览消息真实投屏已关闭（累计叠加 " + before + " 帧）")
+        if (enabled) {
+            main.postDelayed({
+                record("气泡投屏诊断：3 秒内已叠加 " + NotificationBubble.drawCount + " 帧"
+                    + if (NotificationBubble.drawCount > 0) "（绘制链路正常）" else "（帧管线未绘制，检查投屏是否在运行）")
+            }, 3000L)
+            main.postDelayed({
+                record("气泡投屏诊断：10 秒内已叠加 " + NotificationBubble.drawCount + " 帧")
+            }, 10000L)
         }
     }
 
@@ -342,7 +506,10 @@ class ProjectionService : Service() {
      * 边距是 544×512 仪表画布坐标像素，按预览画布比例换算，做到所见即所得。
      * @param withMargins true=圆内仪表观察窗（画面随边距内缩缩放）；false=圆外完整 Car+ 画面参照
      */
-    internal fun renderPreviewFrame(canvas: android.graphics.Canvas, width: Int, height: Int, withMargins: Boolean = true) {
+    internal fun renderPreviewFrame(
+        canvas: android.graphics.Canvas, width: Int, height: Int,
+        withMargins: Boolean = true, previewBubble: Boolean = false,
+    ) {
         val s = state.value
         val sx = width.toFloat() / PANEL_W
         val sy = height.toFloat() / PANEL_H
@@ -350,7 +517,7 @@ class ProjectionService : Service() {
         val mt = if (withMargins) (s.marginTop * sy).toInt() else 0
         val mr = if (withMargins) (s.marginRight * sx).toInt() else 0
         val mb = if (withMargins) (s.marginBottom * sy).toInt() else 0
-        preview.renderFrame(canvas, ml, mt, mr, mb, width, height)
+        preview.renderFrame(canvas, ml, mt, mr, mb, width, height, previewBubble = previewBubble)
     }
 
     internal fun startCarLife(withInstrument: Boolean = false, canReconnect: Boolean = false) {
@@ -618,8 +785,21 @@ class ProjectionService : Service() {
         logCatCleared = true
     }
 
+    /** 日志总开关：关闭时清空缓冲并停止记录，减小内存/存储占用；关于页连点 logo 3 次可重开。 */
+    internal fun setLogsEnabled(enabled: Boolean) {
+        settings.edit().putBoolean("logs_enabled", enabled).apply()
+        if (!enabled) {
+            synchronized(logBookLock) { logBook.clear() }
+            mutableState.update { it.copy(logs = emptyList()) }
+        }
+        mutableState.update { it.copy(logsEnabled = enabled) }
+        if (enabled) record("日志功能已开启")
+    }
+
     internal fun record(message: String) {
         if (message.isBlank()) return
+        // 日志关闭时连 logcat 都不写，真正停掉收集。
+        if (!state.value.logsEnabled) return
         android.util.Log.i("CarWithin", message)
         val stamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()).format(Date())
         synchronized(logBookLock) {
@@ -645,9 +825,23 @@ class ProjectionService : Service() {
         sb.append("边距 L/T/R/B: ").append(s.marginLeft).append('/').append(s.marginTop)
             .append('/').append(s.marginRight).append('/').append(s.marginBottom)
             .append("  缩放: ").append(s.zoom).append('%')
-            .append("  位移 X/Y: ").append(s.offsetX).append('/').append(s.offsetY).append("\n\n")
+            .append("  位移 X/Y: ").append(s.offsetX).append('/').append(s.offsetY).append('\n')
+        sb.append("通知: 使用权=").append(if (isNotificationAuthorized()) "已授权" else "未授权")
+            .append("  开关=").append(if (NotificationBubble.config.enabled) "开" else "关")
+            .append("  堆叠=").append(NotificationBubble.config.stackCount)
+            .append("  预览真实投屏=").append(if (NotificationBubble.screenPreview) "开" else "关")
+            .append("  气泡已绘制 ").append(NotificationBubble.drawCount).append(" 帧")
+            .append("  最近通知=[").append(NotificationBubble.lastPost).append("]\n")
+        sb.append("监听服务: ").append(NotificationBubble.listenerStatus)
+            .append("  活跃通知痕迹 ").append(NotificationBubble.statusLog().size).append(" 条\n\n")
         sb.append("----- 会话日志（含时间戳）-----\n")
         synchronized(logBookLock) { logBook.forEach { sb.append(it).append('\n') } }
+        // 通知监听服务自己的痕迹（不走 logcat，避免被系统日志冲掉）。
+        val notifyLines = NotificationBubble.statusLog()
+        if (notifyLines.isNotEmpty()) {
+            sb.append("\n----- 通知监听服务 -----\n")
+            notifyLines.forEach { sb.append(it).append('\n') }
+        }
         // 尽力补充 logcat：性能日志与崩溃栈（无权限时忽略，不影响内存日志）。
         // 用户点过"清空日志"后不再追加历史 logcat，避免复制内容过长；只保留本次会话日志。
         val extra = if (logCatCleared) "" else try {
@@ -655,9 +849,13 @@ class ProjectionService : Service() {
             val text = p.inputStream.bufferedReader().use { it.readText() }
             p.destroy()
             text.lineSequence().filter {
-                it.contains("CarWithin") || it.contains("carwithin") ||
-                it.contains("FATAL EXCEPTION") || it.contains("AndroidRuntime") || it.contains("DEBUG")
-            }.toList().takeLast(120).joinToString("\n")
+                it.contains("CarWithin", true) ||
+                it.contains("FATAL EXCEPTION") || it.contains("AndroidRuntime") ||
+                it.contains("DEBUG") || it.contains("AppWidget", true) ||
+                it.contains("RemoteViews", true) || it.contains("Binder", true) ||
+                it.contains("TRANSACTION") || it.contains("Launcher", true) ||
+                it.contains("WidgetHost", true) || it.contains("inflate", true)
+            }.toList().takeLast(200).joinToString("\n")
         } catch (t: Throwable) { "" }
         if (extra.isNotBlank()) sb.append("\n----- logcat 补充（性能/崩溃）-----\n").append(extra).append('\n')
         return sb.toString()

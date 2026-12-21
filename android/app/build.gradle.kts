@@ -13,10 +13,20 @@ android {
         applicationId = "com.cfmoto.carwithin"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.3.2"
+        versionCode = 21
+        versionName = "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // 体积优化：只保留中文/英文资源，剔除其余语言翻译。
+        resourceConfigurations += listOf("zh", "en")
+    }
+
+    // 体积优化：真机与车机绝大多数为 arm64 / armv7，剔除 x86/x86_64 模拟器 so。
+    packaging {
+        jniLibs {
+            excludes += listOf("lib/x86/**", "lib/x86_64/**")
+        }
     }
 
     // 使用项目自带的固定 debug keystore（CI 由 debug.keystore.b64 解码生成），

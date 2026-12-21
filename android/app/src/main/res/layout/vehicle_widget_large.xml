@@ -1,0 +1,206 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/l_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <!-- 影棚场景合成图（large） -->
+    <ImageView
+        android:id="@+id/l_scene"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:background="#101216"
+        android:contentDescription="场景背景" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="16dp"
+        android:paddingTop="14dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="12dp">
+
+        <!-- 顶部：车名 + CFMOTO 副标 / 状态 + 上报时间 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+                <TextView
+                    android:id="@+id/l_name"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="450CL-C AMT"
+                    android:textColor="#F4F1EA"
+                    android:textSize="17sp"
+                    android:textStyle="bold"
+                    android:singleLine="true"
+                    android:ellipsize="end" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="CFMOTO"
+                    android:textColor="#D6B26E"
+                    android:textSize="8sp"
+                    android:singleLine="true" />
+            </LinearLayout>
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:gravity="end">
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+                    <TextView
+                        android:id="@+id/l_status_dot"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="●"
+                        android:textColor="#63D6A2"
+                        android:textSize="9sp" />
+                    <TextView
+                        android:id="@+id/l_status"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="在线 · 强"
+                        android:textColor="#8CF4F1EA"
+                        android:textSize="10sp"
+                        android:layout_marginStart="4dp"
+                        android:singleLine="true" />
+                </LinearLayout>
+                <TextView
+                    android:id="@+id/l_update"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="21 小时前上报"
+                    android:textColor="#52F4F1EA"
+                    android:textSize="8sp"
+                    android:singleLine="true" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 车 + 石雕字的场景区（留白，场景图在背景层显示） -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:minHeight="96dp" />
+
+        <!-- 三项关键数据：续航 / 油量 / 电压 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="bottom">
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="续航  RANGE" android:textColor="#52F4F1EA" android:textSize="8sp" android:singleLine="true" />
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="bottom">
+                    <TextView android:id="@+id/l_range_num" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="—" android:textColor="#F4F1EA" android:textSize="32sp" android:fontFamily="sans-serif-light" android:singleLine="true" />
+                    <TextView android:id="@+id/l_range_unit" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text=" km" android:textColor="#8CF4F1EA" android:textSize="9sp" android:layout_marginBottom="4dp" />
+                </LinearLayout>
+            </LinearLayout>
+            <FrameLayout android:layout_width="1dp" android:layout_height="34dp" android:background="#17FFFFFF" android:layout_marginEnd="12dp" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center_horizontal"
+                android:orientation="vertical">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="油量  FUEL" android:textColor="#52F4F1EA" android:textSize="8sp" android:singleLine="true" />
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="bottom">
+                    <TextView android:id="@+id/l_oil" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="—" android:textColor="#D6B26E" android:textSize="32sp" android:fontFamily="sans-serif-light" android:singleLine="true" />
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text=" 格" android:textColor="#8CF4F1EA" android:textSize="9sp" android:layout_marginBottom="4dp" />
+                </LinearLayout>
+            </LinearLayout>
+            <FrameLayout android:layout_width="1dp" android:layout_height="34dp" android:background="#17FFFFFF" android:layout_marginEnd="12dp" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="end"
+                android:orientation="vertical">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="电压  VOLT" android:textColor="#52F4F1EA" android:textSize="8sp" android:singleLine="true" />
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="bottom">
+                    <TextView android:id="@+id/l_volt" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="—" android:textColor="#F4F1EA" android:textSize="32sp" android:fontFamily="sans-serif-light" android:singleLine="true" />
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text=" v" android:textColor="#8CF4F1EA" android:textSize="9sp" android:layout_marginBottom="4dp" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 里程计：总里程（逐位格子）+ 本月 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="bottom"
+            android:layout_marginTop="10dp">
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="总里程  ODOMETER" android:textColor="#52F4F1EA" android:textSize="8sp" android:singleLine="true" />
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="3dp">
+                    <TextView android:id="@+id/l_odo_m" android:layout_width="20dp" android:layout_height="24dp" android:background="@drawable/widget_odo_cell" android:gravity="center" android:textColor="#F4F1EA" android:textSize="15sp" android:visibility="gone" android:layout_marginEnd="3dp" />
+                    <TextView android:id="@+id/l_odo0" android:layout_width="20dp" android:layout_height="24dp" android:background="@drawable/widget_odo_cell" android:gravity="center" android:textColor="#F4F1EA" android:textSize="15sp" />
+                    <TextView android:id="@+id/l_odo1" android:layout_width="20dp" android:layout_height="24dp" android:background="@drawable/widget_odo_cell" android:gravity="center" android:textColor="#F4F1EA" android:textSize="15sp" android:layout_marginStart="3dp" />
+                    <TextView android:id="@+id/l_odo2" android:layout_width="20dp" android:layout_height="24dp" android:background="@drawable/widget_odo_cell" android:gravity="center" android:textColor="#F4F1EA" android:textSize="15sp" android:layout_marginStart="3dp" />
+                    <TextView android:id="@+id/l_odo3" android:layout_width="20dp" android:layout_height="24dp" android:background="@drawable/widget_odo_cell" android:gravity="center" android:textColor="#F4F1EA" android:textSize="15sp" android:layout_marginStart="3dp" />
+                    <TextView android:id="@+id/l_odo4" android:layout_width="8dp" android:layout_height="24dp" android:gravity="center" android:textColor="#D6B26E" android:textSize="15sp" android:layout_marginStart="1dp" />
+                    <TextView android:id="@+id/l_odo5" android:layout_width="20dp" android:layout_height="24dp" android:background="@drawable/widget_odo_cell" android:gravity="center" android:textColor="#D6B26E" android:textSize="15sp" android:layout_marginStart="1dp" />
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text=" km" android:textColor="#8CF4F1EA" android:textSize="9sp" android:layout_marginStart="4dp" android:layout_marginBottom="3dp" />
+                </LinearLayout>
+            </LinearLayout>
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:gravity="end">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="本月  MONTH" android:textColor="#52F4F1EA" android:textSize="8sp" android:singleLine="true" />
+                <TextView android:id="@+id/l_month" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="— km" android:textColor="#F4F1EA" android:textSize="15sp" android:singleLine="true" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 最近骑行卡片 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/widget_tile_bg"
+            android:padding="8dp"
+            android:layout_marginTop="10dp">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="最近骑行  LAST RIDE" android:textColor="#52F4F1EA" android:textSize="8sp" android:singleLine="true" />
+                <FrameLayout android:layout_width="0dp" android:layout_height="0dp" android:layout_weight="1" />
+                <TextView android:id="@+id/l_ride_date" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="—" android:textColor="#8CF4F1EA" android:textSize="9sp" android:singleLine="true" />
+            </LinearLayout>
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="bottom"
+                android:layout_marginTop="2dp">
+                <TextView android:id="@+id/l_ride_km" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="—" android:textColor="#D6B26E" android:textSize="24sp" android:fontFamily="sans-serif-light" android:singleLine="true" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text=" km" android:textColor="#8CF4F1EA" android:textSize="9sp" android:layout_marginBottom="3dp" />
+                <TextView android:id="@+id/l_ride_addr" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="8dp" android:textColor="#8CF4F1EA" android:textSize="10sp" android:singleLine="true" android:ellipsize="end" android:layout_marginBottom="3dp" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</RelativeLayout>

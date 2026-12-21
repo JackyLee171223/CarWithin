@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">CFMOTO CarWithin</string>
+    <string name="vehicle_widget_desc">春风车况小卡片 4×2：续航大字 + 油量 + 电压</string>
+    <string name="vehicle_widget_large_desc">春风车况大卡片 4×4：油量、电压、续航、里程、骑行记录</string>
+    <string name="vehicle_widget_name">春风车况 · 小</string>
+    <string name="vehicle_widget_large_name">春风车况 · 大</string>
 </resources>

@@ -1,0 +1,183 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <!-- 影棚场景合成图：深色影棚 / 浅色官方风格（按插件主题） -->
+    <ImageView
+        android:id="@+id/w_scene"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:background="#101216"
+        android:contentDescription="场景背景" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="12dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="6dp">
+
+        <!-- 顶部：车名 + 状态（原版：状态在车名下方左侧） -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+            <TextView
+                android:id="@+id/w_name"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="450CL-C AMT"
+                android:textColor="#F4F1EA"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:singleLine="true"
+                android:ellipsize="end" />
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:layout_marginTop="1dp">
+                <TextView
+                    android:id="@+id/w_status_dot"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="●"
+                    android:textColor="#63D6A2"
+                    android:textSize="8sp" />
+                <TextView
+                    android:id="@+id/w_status"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="在线 · 强"
+                    android:textColor="#8CF4F1EA"
+                    android:textSize="8sp"
+                    android:layout_marginStart="3dp"
+                    android:singleLine="true" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 车区留白：让场景里的车完整露出 -->
+        <FrameLayout
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:minHeight="26dp" />
+
+        <!-- 续航：大号在上 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+            <TextView
+                android:id="@+id/w_range_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="续航 RANGE"
+                android:textColor="#52F4F1EA"
+                android:textSize="7sp"
+                android:singleLine="true" />
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="bottom">
+                <TextView
+                    android:id="@+id/w_range_num"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="—"
+                    android:textColor="#F4F1EA"
+                    android:textSize="42sp"
+                    android:fontFamily="sans-serif-light"
+                    android:singleLine="true" />
+                <TextView
+                    android:id="@+id/w_range_unit"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="km"
+                    android:textColor="#8CF4F1EA"
+                    android:textSize="9sp"
+                    android:layout_marginBottom="4dp"
+                    android:layout_marginStart="2dp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 油量分格（6 格） -->
+        <LinearLayout
+            android:id="@+id/w_oilcells"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="3dp">
+            <ImageView android:id="@+id/w_oil0" android:layout_width="0dp" android:layout_height="5dp" android:layout_weight="1" android:src="@drawable/widget_oil_gold" android:scaleType="fitXY" android:contentDescription="油格" />
+            <ImageView android:id="@+id/w_oil1" android:layout_width="0dp" android:layout_height="5dp" android:layout_weight="1" android:layout_marginStart="3dp" android:src="@drawable/widget_oil_gold" android:scaleType="fitXY" android:contentDescription="油格" />
+            <ImageView android:id="@+id/w_oil2" android:layout_width="0dp" android:layout_height="5dp" android:layout_weight="1" android:layout_marginStart="3dp" android:src="@drawable/widget_oil_gold" android:scaleType="fitXY" android:contentDescription="油格" />
+            <ImageView android:id="@+id/w_oil3" android:layout_width="0dp" android:layout_height="5dp" android:layout_weight="1" android:layout_marginStart="3dp" android:src="@drawable/widget_oil_gold" android:scaleType="fitXY" android:contentDescription="油格" />
+            <ImageView android:id="@+id/w_oil4" android:layout_width="0dp" android:layout_height="5dp" android:layout_weight="1" android:layout_marginStart="3dp" android:src="@drawable/widget_oil_gold" android:scaleType="fitXY" android:contentDescription="油格" />
+            <ImageView android:id="@+id/w_oil5" android:layout_width="0dp" android:layout_height="5dp" android:layout_weight="1" android:layout_marginStart="3dp" android:src="@drawable/widget_oil_gold" android:scaleType="fitXY" android:contentDescription="油格" />
+        </LinearLayout>
+
+        <!-- 油量 / 电压：一行，原版「油量 4/6 格 · 12.7 V」 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="bottom">
+
+            <TextView
+                android:id="@+id/w_oil_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="油量 "
+                android:textColor="#8CF4F1EA"
+                android:textSize="10sp"
+                android:singleLine="true" />
+            <TextView
+                android:id="@+id/w_oil"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="—"
+                android:textColor="#D6B26E"
+                android:textSize="14sp"
+                android:singleLine="true" />
+            <TextView
+                android:id="@+id/w_oil_unit"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text=" 格"
+                android:textColor="#8CF4F1EA"
+                android:textSize="10sp"
+                android:singleLine="true" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="  ·  "
+                android:textColor="#52F4F1EA"
+                android:textSize="10sp"
+                android:singleLine="true" />
+            <TextView
+                android:id="@+id/w_volt"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="—"
+                android:textColor="#F4F1EA"
+                android:textSize="14sp"
+                android:singleLine="true" />
+            <TextView
+                android:id="@+id/w_volt_unit"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text=" V"
+                android:textColor="#8CF4F1EA"
+                android:textSize="10sp"
+                android:singleLine="true" />
+        </LinearLayout>
+    </LinearLayout>
+</RelativeLayout>

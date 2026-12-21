@@ -3,6 +3,10 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 检查更新后软件内下载 APK 并安装 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
@@ -43,6 +47,40 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.CarWithin">
+        <!-- 检查更新：下载完成后拉起安装 -->
+        <receiver
+            android:name=".ApkInstallReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.DOWNLOAD_COMPLETE" />
+            </intent-filter>
+        </receiver>
+        <!-- 桌面车况小组件 -->
+        <receiver
+            android:name=".VehicleWidget"
+            android:exported="true"
+            android:label="@string/vehicle_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.cfmoto.carwithin.VEHICLE_WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/vehicle_widget_info" />
+        </receiver>
+        <!-- 桌面车况小组件 4×4 详细版 -->
+        <receiver
+            android:name=".VehicleWidgetLarge"
+            android:exported="true"
+            android:label="@string/vehicle_widget_large_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.cfmoto.carwithin.VEHICLE_WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/vehicle_widget_large_info" />
+        </receiver>
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -58,6 +96,21 @@
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-initiated local CarLife video reception and Wi-Fi Direct instrument projection" />
+        </service>
+        <!-- 通知气泡投屏：监听白名单应用的通知并叠加到仪表画面。需用户在系统「通知使用权」中手动授权。 -->
+        <service
+            android:name=".NotificationForwardService"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <!-- Android 14+ 默认只把「对话/提醒」两类通知交给监听器（不声明时就是这个默认值），
+                 静默/普通通知会被系统直接过滤掉。15 = CONVERSATIONS|ALERTING|SILENT|ONGOING 全开，
+                 再由本服务内部按白名单过滤，保证授权后各类消息都能收到。 -->
+            <meta-data
+                android:name="android.service.notification.default_filter_types"
+                android:value="15" />
         </service>
         <activity
             android:name=".MainActivity"

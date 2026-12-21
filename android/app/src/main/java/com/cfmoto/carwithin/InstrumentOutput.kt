@@ -100,10 +100,20 @@ internal class VideoPreview {
      * 因此无论 CarLife 是否连接，调边距/缩放都能看到画面大小变化。
      */
     @Synchronized
-    fun renderFrame(canvas: Canvas, ml: Int, mt: Int, mr: Int, mb: Int, canvasW: Int, canvasH: Int) {
+    fun renderFrame(
+        canvas: Canvas, ml: Int, mt: Int, mr: Int, mb: Int, canvasW: Int, canvasH: Int,
+        previewBubble: Boolean = false,
+    ) {
         val picture = bitmap ?: testFrame(canvasW, canvasH)
         drawCropped(canvas, picture, ml, mt, mr, mb, zoom, offsetX, offsetY,
             canvasW.toFloat(), canvasH.toFloat(), paint)
+        // 边距页预览也叠加通知气泡，位置与投屏完全一致（所见即所得）。
+        if (previewBubble) {
+            // 通知设置页：常驻示例气泡，调节字号/颜色/位置/背景时始终可见。
+            NotificationBubble.drawPreview(canvas, canvasW, canvasH)
+        } else if (NotificationBubble.isActive()) {
+            NotificationBubble.draw(canvas, canvasW, canvasH)
+        }
     }
 
     /**
@@ -157,11 +167,15 @@ internal class VideoPreview {
 
         override fun draw(canvas: Canvas, paint: Paint, frame: Int): Boolean = synchronized(this@VideoPreview) {
             val picture = bitmap ?: return@synchronized false
-            if (drawn != serial) {
+            // 通知气泡活跃时，即使 CarLife 画面静止也要每帧重绘，才能滚动画面与淡入淡出。
+            val bubbleOn = NotificationBubble.isActive()
+            if (drawn != serial || bubbleOn) {
                 // 春风圆屏：画布整幅送给仪表，四边边距内缩 + 画面等比裁切填满 + 缩放，
                 // 与边距页预览共用 drawCropped，确保所见即所得。
                 drawCropped(canvas, picture, marginL, marginT, marginR, marginB, zoom, offsetX, offsetY,
                     canvas.width.toFloat(), canvas.height.toFloat(), this@VideoPreview.paint)
+                // 气泡叠在画面之上，坐标按真实仪表 544×512 映射到当前编码画布。
+                if (bubbleOn) NotificationBubble.draw(canvas, canvas.width, canvas.height)
                 drawn = serial
                 fresh = true
                 updates++
@@ -170,7 +184,8 @@ internal class VideoPreview {
         }
 
         override fun hasFreshFrame(): Boolean = synchronized(this@VideoPreview) {
-            bitmap != null && (drawn != serial || fresh)
+            // 气泡动画期间持续产帧；否则沿用画面更新驱动。
+            (bitmap != null && (drawn != serial || fresh)) || NotificationBubble.isActive()
         }
         override fun freshFrame() = fresh
         override fun freshFrames() = updates

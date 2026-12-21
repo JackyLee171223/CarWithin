@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 车图背景默认（浅色）：矩形径向渐变，边缘色=浅色卡片底 #ECF5FF，无缝无椭圆圈 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:type="radial"
+        android:gradientRadius="30dp"
+        android:centerX="50%"
+        android:centerY="50%"
+        android:startColor="#DCE7F4"
+        android:centerColor="#E7F0FA"
+        android:endColor="#ECF5FF" />
+</shape>
